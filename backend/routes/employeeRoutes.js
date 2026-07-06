@@ -15,6 +15,7 @@ router.get(
   authMiddleware.admin,
   employeeController.fetchDashboard,
 );
+router.get('/employee-count', authMiddleware.protect, authMiddleware.admin, employeeController.employeeCount)
 router.get(
   "/department-stats",
   authMiddleware.protect,
@@ -43,5 +44,4 @@ router.route("/").get(
   // authMiddleware.admin,
   employeeController.fetchEmployeeOnly,
 );
-
 module.exports = router;

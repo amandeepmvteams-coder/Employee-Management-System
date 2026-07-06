@@ -19,7 +19,7 @@ const storage = multer.memoryStorage();
 const upload = multer({
   storage,
   limits: {
-    fileSize: 10 * 1024 * 1024, // 10 MB
+    fileSize: 10 * 1024 * 1024,
   },
   fileFilter: (req, file, cb) => {
     if (file.mimetype.startsWith("image/")) {
@@ -42,8 +42,7 @@ router.post("/", upload.single("image"), async (req, res) => {
 
     const streamUpload = (buffer) => {
       return new Promise((resolve, reject) => {
-        const stream = cloudinary.uploader.upload_stream(
-          {
+        const stream = cloudinary.uploader.upload_stream({
             folder: "employee-management",
           },
           (error, result) => {

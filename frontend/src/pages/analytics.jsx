@@ -48,7 +48,7 @@ const Analytics = () => {
           },
         },
       );
-      setTotalEmployees(response.data?.totalEmployees);
+      setTotalEmployees(response.data);
     } catch (error) {
       toast.error(error?.response?.data?.message);
     }

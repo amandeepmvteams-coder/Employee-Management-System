@@ -3,7 +3,9 @@ const jwt = require("jsonwebtoken");
 const bcrypt = require("bcrypt");
 const Leave = require("../model/leaveModel");
 const Attendance = require("../model/attendanceModel");
-const { getISTDayRange } = require("../utils/date");
+const {
+  getISTDayRange
+} = require("../utils/date");
 const Tasks = require("../model/taskModel");
 
 exports.addEmployee = async (req, res) => {
@@ -41,7 +43,9 @@ exports.addEmployee = async (req, res) => {
       });
     }
 
-    const existingEmployee = await User.findOne({ email });
+    const existingEmployee = await User.findOne({
+      email
+    });
 
     if (existingEmployee) {
       return res.status(409).json({
@@ -81,7 +85,9 @@ exports.addEmployee = async (req, res) => {
 };
 exports.updateEmployee = async (req, res) => {
   try {
-    const { id } = req.params;
+    const {
+      id
+    } = req.params;
 
     const {
       name,
@@ -107,7 +113,9 @@ exports.updateEmployee = async (req, res) => {
     }
 
     if (email && email !== employee.email) {
-      const existingEmployee = await User.findOne({ email });
+      const existingEmployee = await User.findOne({
+        email
+      });
 
       if (existingEmployee) {
         return res.status(409).json({
@@ -148,7 +156,9 @@ exports.updateEmployee = async (req, res) => {
 };
 exports.deleteEmployee = async (req, res) => {
   try {
-    const { id } = req.params;
+    const {
+      id
+    } = req.params;
     const employee = await User.findByIdAndDelete(id);
     if (!employee) {
       return res.status(404).json({
@@ -173,19 +183,32 @@ exports.fetchEmployeeOnly = async (req, res) => {
 
     const filter = {
       role: "employee",
-      status: { $ne: "Inactive" },
+      status: {
+        $ne: "Inactive"
+      },
     };
 
     if (search) {
-      filter.$or = [
-        { name: { $regex: search, $options: "i" } },
-        { email: { $regex: search, $options: "i" } },
+      filter.$or = [{
+          name: {
+            $regex: search,
+            $options: "i"
+          }
+        },
+        {
+          email: {
+            $regex: search,
+            $options: "i"
+          }
+        },
       ];
     }
 
     const totalEmployees = await User.countDocuments(filter);
 
-    let query = User.find(filter).sort({ createdAt: -1 });
+    let query = User.find(filter).sort({
+      createdAt: -1
+    });
 
     if (page && limit) {
       const skip = (page - 1) * limit;
@@ -197,17 +220,14 @@ exports.fetchEmployeeOnly = async (req, res) => {
     res.status(200).json({
       totalEmployees,
       employees,
-      pagination:
-        page && limit
-          ? {
-              totalEmployees,
-              currentPage: page,
-              totalPages: Math.ceil(totalEmployees / limit),
-              limit,
-              hasNextPage: page < Math.ceil(totalEmployees / limit),
-              hasPrevPage: page > 1,
-            }
-          : null,
+      pagination: page && limit ? {
+        totalEmployees,
+        currentPage: page,
+        totalPages: Math.ceil(totalEmployees / limit),
+        limit,
+        hasNextPage: page < Math.ceil(totalEmployees / limit),
+        hasPrevPage: page > 1,
+      } : null,
     });
   } catch (error) {
     res.status(500).json({
@@ -218,12 +238,19 @@ exports.fetchEmployeeOnly = async (req, res) => {
 
 exports.fetchDashboard = async (req, res) => {
   try {
-    const recentEmployees = await User.find({ role: "employee" })
-      .sort({ createdAt: -1 })
+    const recentEmployees = await User.find({
+        role: "employee"
+      })
+      .sort({
+        createdAt: -1
+      })
       .limit(5)
       .lean();
 
-    const { start, end } = getISTDayRange();
+    const {
+      start,
+      end
+    } = getISTDayRange();
 
     const oneMonthAgo = new Date(start);
     oneMonthAgo.setMonth(oneMonthAgo.getMonth() - 1);
@@ -259,16 +286,20 @@ exports.fetchDashboard = async (req, res) => {
       }),
       User.countDocuments({
         role: "employee",
-        status: { $ne: "Inactive" },
+        status: {
+          $ne: "Inactive"
+        },
       }),
       Tasks.find({})
-        .sort({ createdAt: -1 })
-        .limit(5)
-        .populate(
-          "assignTo createdBy comments.user",
-          "name role email profilePhoto",
-        )
-        .lean(),
+      .sort({
+        createdAt: -1
+      })
+      .limit(5)
+      .populate(
+        "assignTo createdBy comments.user",
+        "name role email profilePhoto",
+      )
+      .lean(),
     ]);
 
     if (!recentEmployees.length) {
@@ -296,7 +327,9 @@ exports.fetchDashboard = async (req, res) => {
 };
 exports.employeeDetails = async (req, res) => {
   try {
-    const { id } = req.params;
+    const {
+      id
+    } = req.params;
     const employee = await User.findById(id).lean();
     if (!employee) {
       return res.status(404).json({
@@ -312,17 +345,20 @@ exports.employeeDetails = async (req, res) => {
 };
 exports.fetchEmpoyeeCountByDepartment = async (req, res) => {
   try {
-    const departmentStats = await User.aggregate([
-      {
+    const departmentStats = await User.aggregate([{
         $match: {
           role: "employee",
-          status: { $ne: "Inactive" },
+          status: {
+            $ne: "Inactive"
+          },
         },
       },
       {
         $group: {
           _id: "$department",
-          totalEmployees: { $sum: 1 },
+          totalEmployees: {
+            $sum: 1
+          },
         },
       },
       {
@@ -349,3 +385,21 @@ exports.fetchEmpoyeeCountByDepartment = async (req, res) => {
   }
 };
 
+exports.employeeCount = async (req, res) => {
+  try {
+    const employeeCount = await User.countDocuments({
+      role: 'employee',
+      status: {
+        $ne: 'Inactive'
+      }
+    })
+
+    res.status(200).json(
+      employeeCount
+    )
+  } catch (error) {
+    res.status(500).json({
+      message: error.message,
+    });
+  }
+}

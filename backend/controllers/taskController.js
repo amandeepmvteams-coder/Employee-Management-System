@@ -66,7 +66,9 @@ exports.addTasks = async (req, res) => {
 exports.fetchAllTasks = async (req, res) => {
   try {
     const tasks = await Task.find({})
-      .sort({ createdAt: -1 })
+      .sort({
+        createdAt: -1
+      })
       .populate(
         "assignTo createdBy comments.user",
         "name role email profilePhoto",
@@ -87,7 +89,9 @@ exports.fetchAllTasks = async (req, res) => {
 
 exports.deleteTask = async (req, res) => {
   try {
-    const { taskId } = req.params;
+    const {
+      taskId
+    } = req.params;
 
     const deletedTask = await Task.findByIdAndDelete(taskId);
 
@@ -111,7 +115,9 @@ exports.deleteTask = async (req, res) => {
 };
 exports.updateTasks = async (req, res) => {
   try {
-    const { taskId } = req.params;
+    const {
+      taskId
+    } = req.params;
     const {
       title,
       status,
@@ -154,15 +160,19 @@ exports.updateTasks = async (req, res) => {
 };
 exports.assignTask = async (req, res) => {
   try {
-    const { taskId } = req.params;
-    const { assignTo } = req.body;
+    const {
+      taskId
+    } = req.params;
+    const {
+      assignTo
+    } = req.body;
 
     const task = await Task.findByIdAndUpdate(
-      taskId,
-      {
+      taskId, {
         assignTo,
+      }, {
+        returnDocument: "after"
       },
-      { returnDocument: "after" },
     ).populate("assignTo", "name email");
 
     res.status(200).json({
@@ -178,13 +188,19 @@ exports.assignTask = async (req, res) => {
 };
 exports.updateTaskStatus = async (req, res) => {
   try {
-    const { taskId } = req.params;
-    const { status } = req.body;
+    const {
+      taskId
+    } = req.params;
+    const {
+      status
+    } = req.body;
 
     const updatedTask = await Task.findByIdAndUpdate(
-      taskId,
-      { status },
-      { returnDocument: "after" },
+      taskId, {
+        status
+      }, {
+        returnDocument: "after"
+      },
     ).populate("assignTo", "name email");
 
     res.status(200).json({
@@ -201,8 +217,12 @@ exports.updateTaskStatus = async (req, res) => {
 
 exports.updateDueDate = async (req, res) => {
   try {
-    const { taskId } = req.params;
-    const { dueDate } = req.body;
+    const {
+      taskId
+    } = req.params;
+    const {
+      dueDate
+    } = req.body;
 
     if (!dueDate) {
       return res.status(400).json({
@@ -233,9 +253,11 @@ exports.updateDueDate = async (req, res) => {
     }
 
     const updatedTask = await Task.findByIdAndUpdate(
-      taskId,
-      { dueDate: parsedDueDate },
-      { returnDocument: "after" },
+      taskId, {
+        dueDate: parsedDueDate
+      }, {
+        returnDocument: "after"
+      },
     ).populate("assignTo", "name email");
 
     return res.status(200).json({
@@ -252,8 +274,12 @@ exports.updateDueDate = async (req, res) => {
 
 exports.updateTasksPriority = async (req, res) => {
   try {
-    const { taskId } = req.params;
-    const { priority } = req.body;
+    const {
+      taskId
+    } = req.params;
+    const {
+      priority
+    } = req.body;
 
     if (!priority) {
       return res.status(400).json({
@@ -262,11 +288,11 @@ exports.updateTasksPriority = async (req, res) => {
     }
 
     const updatedTask = await Task.findByIdAndUpdate(
-      taskId,
-      {
+      taskId, {
         priority,
+      }, {
+        returnDocument: "after"
       },
-      { returnDocument: "after" },
     ).populate("assignTo", "name email");
 
     res.status(200).json({
@@ -283,10 +309,18 @@ exports.updateTasksPriority = async (req, res) => {
 
 exports.getMyTasks = async (req, res) => {
   try {
-    const { id } = req.user;
-    const totalTasks = await Task.countDocuments({ assignTo: id });
-    const tasks = await Task.find({ assignTo: id })
-      .sort({ createdAt: -1 })
+    const {
+      id
+    } = req.user;
+    const totalTasks = await Task.countDocuments({
+      assignTo: id
+    });
+    const tasks = await Task.find({
+        assignTo: id
+      })
+      .sort({
+        createdAt: -1
+      })
       .populate(
         "assignTo createdBy comments.user",
         "_id name role email profilePhoto",
@@ -296,7 +330,10 @@ exports.getMyTasks = async (req, res) => {
         Error: "Tasks Not Found",
       });
     }
-    res.status(200).json({ totalTasks, tasks });
+    res.status(200).json({
+      totalTasks,
+      tasks
+    });
   } catch (error) {
     res.status(500).json({
       message: "Server Error",
@@ -307,7 +344,9 @@ exports.getMyTasks = async (req, res) => {
 exports.recentTasks = async (req, res) => {
   try {
     const tasks = await Task.find({})
-      .sort({ createdAt: -1 })
+      .sort({
+        createdAt: -1
+      })
       .limit(5)
       .populate(
         "assignTo createdBy comments.user",
@@ -328,7 +367,9 @@ exports.recentTasks = async (req, res) => {
 };
 exports.addComment = async (req, res) => {
   try {
-    const { taskId } = req.params;
+    const {
+      taskId
+    } = req.params;
     const message = req.body.comment;
     const userId = req.user._id;
 
@@ -387,18 +428,24 @@ exports.addComment = async (req, res) => {
 
 exports.deleteComment = async (req, res) => {
   try {
-    const { taskId, commentId } = req.params;
+   
+    const {
+      taskId,
+      commentId
+    } = req.params;
 
-    const task = await Task.findById(taskId);
+   const task = await Task.findById(taskId);
 
-    if (!task) {
-      return res.status(404).json({
-        success: false,
-        message: "Task not found.",
-      });
-    }
 
-    const comment = task.comments.id(commentId);
+if (!task) {
+  return res.status(404).json({
+    success: false,
+    message: "Task not found.",
+  });
+}
+
+const comment = task.comments.id(commentId);
+
 
     if (!comment) {
       return res.status(404).json({
@@ -407,10 +454,9 @@ exports.deleteComment = async (req, res) => {
       });
     }
 
-    // Optional: Allow only the comment owner or admin
     if (
       req.user.role !== "admin" &&
-      comment.user.toString() !== req.user._id.toString()
+      !comment.user.equals(req.user._id)
     ) {
       return res.status(403).json({
         success: false,
@@ -419,7 +465,6 @@ exports.deleteComment = async (req, res) => {
     }
 
     comment.deleteOne();
-
     await task.save();
 
     await task.populate({
@@ -444,8 +489,13 @@ exports.deleteComment = async (req, res) => {
 
 exports.updateComment = async (req, res) => {
   try {
-    const { taskId, commentId } = req.params;
-    const { message } = req.body;
+    const {
+      taskId,
+      commentId
+    } = req.params;
+    const {
+      message
+    } = req.body;
 
     if (!message || !message.trim()) {
       return res.status(400).json({
