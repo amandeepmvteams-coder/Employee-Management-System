@@ -1,6 +1,6 @@
-import React, { useState, useContext, useRef, useEffect } from "react";
+import { useState, useContext, useRef, useEffect } from "react";
 import { GoPlus } from "react-icons/go";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { BsThreeDots } from "react-icons/bs";
 import { LuMail } from "react-icons/lu";
 import { FiPhoneCall } from "react-icons/fi";
@@ -12,6 +12,20 @@ import axios from "axios";
 import { MdArrowForwardIos } from "react-icons/md";
 import { MdArrowBackIos } from "react-icons/md";
 import { toast } from "sonner";
+
+// Date-only fields (joiningDate, dateOfBirth) are stored at UTC midnight.
+const formatDateOnly = (value) => {
+  if (!value) return "-";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "-";
+  return d.toLocaleDateString("en-GB", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+};
+
 const Employee = () => {
   const [users, setUsers] = useState([]);
   const {
@@ -22,6 +36,7 @@ const Employee = () => {
     refreshEmployee,
   } = useContext(ModalContext);
   const token = localStorage.getItem("token");
+  const isAdmin = loggedInUser?.role === "admin";
   const [totalEmployees, setTotalEmployees] = useState(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -29,42 +44,53 @@ const Employee = () => {
   const [openMenuId, setOpenMenuId] = useState(null);
   const [view, setView] = useState("grid");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
   const menuRef = useRef(null);
 
-  const fetchUsers = async () => {
-    try {
-      if (loggedInUser.role === "admin") {
+  // Debounce the search box; a new search always starts from page 1.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 500);
+
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  // Single fetch effect keyed on everything that affects the result.
+  useEffect(() => {
+    if (!isAdmin) return;
+    let ignore = false;
+
+    const fetchUsers = async () => {
+      try {
         const response = await axios.get(
-          `${import.meta.env.VITE_BACKEND_URL}/api/v1/employee/?page=${page}&limit=8&search=${search}`,
+          `${import.meta.env.VITE_BACKEND_URL}/api/v1/employee/?page=${page}&limit=8&search=${encodeURIComponent(debouncedSearch)}`,
           {
             headers: {
               authorization: `Bearer ${token}`,
             },
           },
         );
-
-        setUsers(response.data.employees);
-        setTotalEmployees(response.data.totalEmployees);
-        setTotalPages(response.data.pagination.totalPages);
+        if (ignore) return;
+        setUsers(response.data.employees || []);
+        setTotalEmployees(response.data.totalEmployees ?? 0);
+        setTotalPages(response.data.pagination?.totalPages ?? 0);
+      } catch (error) {
+        if (ignore) return;
+        console.log(error?.response?.data?.message);
+        toast.error(
+          error?.response?.data?.message || "Failed to fetch employees",
+        );
       }
-      return;
-    } catch (error) {
-      console.log(error?.response?.data?.message);
-      toast.error(error?.response?.data?.message);
-    }
-  };
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setPage(1);
-      fetchUsers();
-    }, 500);
+    };
 
-    return () => clearTimeout(timer);
-  }, [search]);
-
-  useEffect(() => {
     fetchUsers();
-  }, [page, refreshEmployee]);
+    return () => {
+      ignore = true;
+    };
+  }, [isAdmin, page, debouncedSearch, refreshEmployee, reloadKey, token]);
 
   const handleEdit = (user) => {
     setEditingEmployee(user);
@@ -100,12 +126,16 @@ const Employee = () => {
         },
       );
 
-      setUsers((prevUsers) => prevUsers.filter((user) => user._id !== id));
-      fetchUsers();
       setOpenMenuId(null);
+      // Deleting the last item of a page (other than the first) steps back a page.
+      if (users.length === 1 && page > 1) {
+        setPage((prev) => prev - 1);
+      } else {
+        setReloadKey((prev) => prev + 1);
+      }
     } catch (error) {
       console.log(error?.response?.data?.message);
-      toast.error(error?.response?.data?.message);
+      toast.error(error?.response?.data?.message || "Failed to delete employee");
     }
   };
 
@@ -130,7 +160,7 @@ const Employee = () => {
             </h1>
           </div>
 
-          {loggedInUser.role === "admin" ? (
+          {isAdmin ? (
             <button
               onClick={() => setIsAddEmployeeOpen(true)}
               className={`flex items-center gap-2 cursor-pointer ${dark ? "bg-blue-400 hover:bg-blue-500" : "bg-blue-600 hover:bg-blue-700"}  text-white px-5 py-3 rounded-xl transition-all`}
@@ -317,14 +347,7 @@ const Employee = () => {
                     <div>
                       <p className="text-xs text-gray-500">Joined</p>
                       <p className="font-semibold text-sm">
-                        {new Date(user.joiningDate).toLocaleDateString(
-                          "en-GB",
-                          {
-                            month: "short",
-                            day: "numeric",
-                            year: "numeric",
-                          },
-                        )}
+                        {formatDateOnly(user.joiningDate)}
                       </p>
                     </div>
                   </div>
@@ -430,14 +453,7 @@ const Employee = () => {
                       </td>
 
                       <td className="px-6 py-4 text-gray-700">
-                        {new Date(user.joiningDate).toLocaleDateString(
-                          "en-GB",
-                          {
-                            month: "short",
-                            day: "numeric",
-                            year: "numeric",
-                          },
-                        )}
+                        {formatDateOnly(user.joiningDate)}
                       </td>
 
                       <td className="px-6 py-4 text-center relative">
@@ -493,29 +509,31 @@ const Employee = () => {
           </div>
         )}
       </div>
-      <div className=" w-full flex items-center justify-center md:justify-end gap-4 mt-8 xl:mr-60">
-        <button
-          disabled={page === 1}
-          onClick={() => setPage((prev) => prev - 1)}
-          className={`px-2 py-1 text-sm  rounded cursor-pointer flex border items-center justify-center  transition-all duration-150  ${dark ? "bg-black text-white border-white hover:bg-white hover:text-black" : " bg-white text-blue-600 border-blue-500 hover:bg-blue-600 hover:text-white"} disabled:cursor-not-allowed  `}
-        >
-          <MdArrowBackIos /> Previous
-        </button>
+      {totalPages > 0 && users?.length > 0 && (
+        <div className=" w-full flex items-center justify-center md:justify-end gap-4 mt-8 xl:mr-60">
+          <button
+            disabled={page <= 1}
+            onClick={() => setPage((prev) => prev - 1)}
+            className={`px-2 py-1 text-sm  rounded cursor-pointer flex border items-center justify-center  transition-all duration-150  ${dark ? "bg-black text-white border-white hover:bg-white hover:text-black" : " bg-white text-blue-600 border-blue-500 hover:bg-blue-600 hover:text-white"} disabled:cursor-not-allowed  `}
+          >
+            <MdArrowBackIos /> Previous
+          </button>
 
-        <span
-          className={`${dark ? "text-white" : "text-black"} text-xs md:text-[14px]`}
-        >
-          Page {page} of {totalPages}
-        </span>
+          <span
+            className={`${dark ? "text-white" : "text-black"} text-xs md:text-[14px]`}
+          >
+            Page {page} of {totalPages}
+          </span>
 
-        <button
-          disabled={page === totalPages}
-          onClick={() => setPage((prev) => prev + 1)}
-          className={`px-2 py-1 text-sm cursor-pointer ${dark ? "bg-black text-white border-white  hover:bg-white hover:text-black" : " bg-white text-blue-600 border-blue-500 hover:bg-blue-600 hover:text-white"} flex  border  items-center justify-center rounded transition-all duration-150  disabled:cursor-not-allowed  `}
-        >
-          Next <MdArrowForwardIos />
-        </button>
-      </div>
+          <button
+            disabled={page >= totalPages}
+            onClick={() => setPage((prev) => prev + 1)}
+            className={`px-2 py-1 text-sm cursor-pointer ${dark ? "bg-black text-white border-white  hover:bg-white hover:text-black" : " bg-white text-blue-600 border-blue-500 hover:bg-blue-600 hover:text-white"} flex  border  items-center justify-center rounded transition-all duration-150  disabled:cursor-not-allowed  `}
+          >
+            Next <MdArrowForwardIos />
+          </button>
+        </div>
+      )}
     </div>
   );
 };

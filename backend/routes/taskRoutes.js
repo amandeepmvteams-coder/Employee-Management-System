@@ -3,6 +3,7 @@ const router = express.Router();
 const taskController = require("./../controllers/taskController");
 const { protect, admin } = require("./../middlewares/authMiddleware");
 
+// Assignee-level routes (controller enforces that the user is the assignee).
 router.get("/my-tasks", protect, taskController.getMyTasks);
 router.patch("/:taskId/status", protect, taskController.updateTaskStatus);
 router.post("/:taskId/add-comment", protect, taskController.addComment);
@@ -11,18 +12,22 @@ router.delete(
   protect,
   taskController.deleteComment,
 );
-router.get("/recent-tasks", protect, admin, taskController.recentTasks);
 router.put(
   "/:taskId/comments/:commentId",
   protect,
   taskController.updateComment,
 );
-router.post("/:taskId/assign", protect, taskController.assignTask);
+
+// Admin-only routes.
 router.use(protect, admin);
+router.get("/recent-tasks", taskController.recentTasks);
+router.post("/:taskId/assign", taskController.assignTask);
 router.patch("/:taskId/due-date", taskController.updateDueDate);
 router.patch("/:taskId/priority", taskController.updateTasksPriority);
-router.post("/", taskController.addTasks);
-router.route("/").get(taskController.fetchAllTasks);
+router
+  .route("/")
+  .post(taskController.addTasks)
+  .get(taskController.fetchAllTasks);
 router
   .route("/:taskId")
   .delete(taskController.deleteTask)

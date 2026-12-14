@@ -1,7 +1,46 @@
-import React, { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { ModalContext } from "../context/modalContext";
 import { toast } from "sonner";
+
+// Leave dates are stored as IST start-of-day instants, so the calendar date
+// must be read in Asia/Kolkata (toISOString() would shift it a day back).
+const istDateFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Kolkata",
+});
+const toISTDateInput = (value) => {
+  if (!value) return "";
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? "" : istDateFormatter.format(d);
+};
+
+const buildInitialForm = (editLeave, loggedInUser) => {
+  const isAdmin = loggedInUser?.role === "admin";
+  if (!editLeave) {
+    return {
+      employee: isAdmin ? "" : loggedInUser?._id || "",
+      leaveType: "",
+      startDate: "",
+      endDate: "",
+      startTime: "",
+      endTime: "",
+      reason: "",
+    };
+  }
+  return {
+    employee: !isAdmin
+      ? loggedInUser?._id || ""
+      : editLeave.employee && typeof editLeave.employee === "object"
+        ? editLeave.employee._id || ""
+        : editLeave.employee || "",
+    leaveType: editLeave.leaveType || "",
+    startDate: toISTDateInput(editLeave.startDate),
+    endDate: toISTDateInput(editLeave.endDate),
+    startTime: editLeave.startTime || "",
+    endTime: editLeave.endTime || "",
+    reason: editLeave.reason || "",
+  };
+};
 
 const AddLeave = () => {
   const {
@@ -14,21 +53,21 @@ const AddLeave = () => {
 
   const token = localStorage.getItem("token");
   const formRef = useRef(null);
+  const role = loggedInUser?.role;
+  const isAdmin = role === "admin";
 
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(false);
 
-  const [formData, setFormData] = useState({
-    employee: loggedInUser?.role === "admin" ? "" : loggedInUser?._id,
-    leaveType: "",
-    startDate: "",
-    endDate: "",
-    startTime: "",
-    endTime: "",
-    reason: "",
-  });
+  // The modal is mounted only while open, so initialise straight from the
+  // leave being edited (no sync effect needed).
+  const [formData, setFormData] = useState(() =>
+    buildInitialForm(editLeave, loggedInUser),
+  );
 
-  const today = new Date().toISOString().split("T")[0];
+  const today = toISTDateInput(new Date());
+  // Employees cannot apply for past dates; admins may record past leaves.
+  const minDate = !editLeave && !isAdmin ? today : undefined;
 
   const handleChange = (e) => {
     setFormData((prev) => ({
@@ -37,9 +76,12 @@ const AddLeave = () => {
     }));
   };
 
-  const fetchEmployees = async () => {
-    try {
-      if (loggedInUser.role === "admin") {
+  useEffect(() => {
+    if (role !== "admin") return;
+    let ignore = false;
+
+    const fetchEmployees = async () => {
+      try {
         const res = await axios.get(
           `${import.meta.env.VITE_BACKEND_URL}/api/v1/employee`,
           {
@@ -48,20 +90,21 @@ const AddLeave = () => {
             },
           },
         );
-
+        if (ignore) return;
         setEmployees(res.data.employees || []);
+      } catch (error) {
+        if (ignore) return;
+        toast.error(
+          error?.response?.data?.message || "Failed to fetch employees",
+        );
       }
-      return;
-    } catch (error) {
-      toast.error(
-        error?.response?.data?.message || "Failed to fetch employees",
-      );
-    }
-  };
+    };
 
-  useEffect(() => {
     fetchEmployees();
-  }, []);
+    return () => {
+      ignore = true;
+    };
+  }, [role, token]);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -76,104 +119,84 @@ const AddLeave = () => {
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [setOpenAddLeaveForm]);
+  }, [setOpenAddLeaveForm, setEditLeave]);
 
   const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!loggedInUser) return;
+
+    const isHalfDay = formData.leaveType === "HalfDay";
+    if (!formData.startDate) {
+      toast.error("Start date is required");
+      return;
+    }
+    if (isHalfDay) {
+      if (!formData.startTime || !formData.endTime) {
+        toast.error("Start time and End time are required");
+        return;
+      }
+      if (formData.endTime <= formData.startTime) {
+        toast.error("End time must be after start time");
+        return;
+      }
+    } else {
+      if (!formData.endDate) {
+        toast.error("End date is required");
+        return;
+      }
+      if (formData.endDate < formData.startDate) {
+        toast.error("End date cannot be before start date");
+        return;
+      }
+    }
+
     const payload = {
       ...formData,
-      employee:
-        loggedInUser?.role === "admin" ? formData.employee : loggedInUser._id,
+      // Non-admins can only apply for themselves (backend enforces it too).
+      employee: isAdmin ? formData.employee : loggedInUser._id,
+      endDate: isHalfDay ? "" : formData.endDate,
+      startTime: isHalfDay ? formData.startTime : "",
+      endTime: isHalfDay ? formData.endTime : "",
     };
-    e.preventDefault();
     setLoading(true);
 
     try {
-      if (editLeave) {
-        const res = await axios.put(
-          `${import.meta.env.VITE_BACKEND_URL}/api/v1/leave/${editLeave._id}`,
-          payload,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
+      const res = editLeave
+        ? await axios.put(
+            `${import.meta.env.VITE_BACKEND_URL}/api/v1/leave/${editLeave._id}`,
+            payload,
+            {
+              headers: {
+                Authorization: `Bearer ${token}`,
+              },
             },
-          },
-        );
-        toast.success(res.data.message);
-        setFormData({
-          employee: loggedInUser?.role === "admin" ? "" : loggedInUser?._id,
-          leaveType: "",
-          startDate: "",
-          endDate: "",
-          startTime: "",
-          endTime: "",
-          reason: "",
-        });
-        setRefreshEmployee((prev) => !prev);
-        setEditLeave(null);
-        setOpenAddLeaveForm(false);
-      } else {
-        const res = await axios.post(
-          `${import.meta.env.VITE_BACKEND_URL}/api/v1/leave/add-leave`,
-          payload,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
+          )
+        : await axios.post(
+            `${import.meta.env.VITE_BACKEND_URL}/api/v1/leave/add-leave`,
+            payload,
+            {
+              headers: {
+                Authorization: `Bearer ${token}`,
+              },
             },
-          },
-        );
+          );
 
-        toast.success(res.data.message);
-
-        setFormData({
-          employee: loggedInUser?.role === "admin" ? "" : loggedInUser?._id,
-          leaveType: "",
-          startDate: "",
-          endDate: "",
-          startTime: "",
-          endTime: "",
-          reason: "",
-        });
-
-        setRefreshEmployee((prev) => !prev);
-        setEditLeave(null);
-        setOpenAddLeaveForm(false);
-      }
+      toast.success(
+        res.data?.message || (editLeave ? "Leave updated" : "Leave applied"),
+      );
+      setFormData(buildInitialForm(null, loggedInUser));
+      setRefreshEmployee((prev) => !prev);
+      setEditLeave(null);
+      setOpenAddLeaveForm(false);
     } catch (error) {
-      toast.error(error?.response?.data?.message || "Failed to apply leave");
+      toast.error(
+        error?.response?.data?.message ||
+          (editLeave ? "Failed to update leave" : "Failed to apply leave"),
+      );
     } finally {
       setLoading(false);
     }
   };
-
-  useEffect(() => {
-    if (!editLeave) return;
-
-    setFormData({
-      employee:
-        typeof editLeave.employee === "object"
-          ? editLeave.employee?._id
-          : editLeave.employee || "",
-      leaveType: editLeave.leaveType || "",
-      startDate: editLeave.startDate
-        ? new Date(editLeave.startDate).toISOString().split("T")[0]
-        : "",
-      endDate: editLeave.endDate
-        ? new Date(editLeave.endDate).toISOString().split("T")[0]
-        : "",
-      startTime: editLeave.startTime || "",
-      endTime: editLeave.endTime || "",
-      reason: editLeave.reason || "",
-    });
-  }, [editLeave]);
-
-  useEffect(() => {
-    if (loggedInUser && loggedInUser.role !== "admin") {
-      setFormData((prev) => ({
-        ...prev,
-        employee: loggedInUser._id,
-      }));
-    }
-  }, [loggedInUser]);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
@@ -202,7 +225,7 @@ const AddLeave = () => {
           {/* Employee */}
           <div>
             <label className="block text-sm font-medium mb-2">Employee</label>
-            {loggedInUser && loggedInUser.role === "admin" ? (
+            {isAdmin ? (
               <select
                 name="employee"
                 value={formData.employee}
@@ -262,6 +285,8 @@ const AddLeave = () => {
                   name="startDate"
                   value={formData.startDate}
                   onChange={handleChange}
+                  min={minDate}
+                  required
                   className="w-full border border-gray-300  rounded-lg px-4 py-3 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 />
               </div>
@@ -275,6 +300,7 @@ const AddLeave = () => {
                   name="startTime"
                   value={formData.startTime}
                   onChange={handleChange}
+                  required
                   className="w-full border border-gray-300 rounded-lg px-4 py-3 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 />
               </div>
@@ -289,6 +315,7 @@ const AddLeave = () => {
                   name="endTime"
                   value={formData.endTime}
                   onChange={handleChange}
+                  required
                   className="w-full border border-gray-300 rounded-lg px-4 py-3 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 />
               </div>
@@ -305,6 +332,8 @@ const AddLeave = () => {
                   name="startDate"
                   value={formData.startDate}
                   onChange={handleChange}
+                  min={minDate}
+                  required
                   className="w-full border border-gray-300 rounded-lg px-4 py-3 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 />
               </div>
@@ -319,6 +348,8 @@ const AddLeave = () => {
                   name="endDate"
                   value={formData.endDate}
                   onChange={handleChange}
+                  min={formData.startDate || minDate}
+                  required
                   className="w-full border border-gray-300 rounded-lg px-4 py-3 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 />
               </div>

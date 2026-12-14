@@ -1,4 +1,46 @@
+const mongoose = require("mongoose");
 const Task = require("./../model/taskModel");
+const User = require("./../model/userModel");
+
+const TASK_STATUSES = Task.schema.path("status").enumValues;
+const TASK_PRIORITIES = Task.schema.path("priority").enumValues;
+const UPDATE_OPTIONS = { returnDocument: "after", runValidators: true };
+const POPULATE_FIELDS = "name role email profilePhoto";
+
+const invalidId = (res, label = "id") =>
+  res.status(400).json({ success: false, message: `Invalid ${label}` });
+
+const parseDate = (value) => {
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+// Returns an error message, or null when assignTo is a non-empty array of
+// ObjectIds that all belong to existing employees.
+const validateAssignees = async (assignTo) => {
+  if (!Array.isArray(assignTo) || assignTo.length === 0) {
+    return "assignTo must be a non-empty array of employee ids";
+  }
+  if (!assignTo.every((id) => mongoose.isValidObjectId(id))) {
+    return "assignTo contains an invalid employee id";
+  }
+  const uniqueIds = [...new Set(assignTo.map(String))];
+  const found = await User.countDocuments({
+    _id: { $in: uniqueIds },
+    role: "employee",
+  });
+  if (found !== uniqueIds.length) {
+    return "assignTo contains an unknown employee";
+  }
+  return null;
+};
+
+const isAdmin = (user) => user?.role === "admin";
+
+const isAssignee = (task, userId) =>
+  (task.assignTo || []).some(
+    (id) => id && (id._id || id).toString() === userId.toString(),
+  );
 
 exports.addTasks = async (req, res) => {
   try {
@@ -20,31 +62,42 @@ exports.addTasks = async (req, res) => {
       remarks,
       status,
     } = req.body;
-    if (
-      !title ||
-      !description ||
-      !assignTo ||
-      assignTo.length === 0 ||
-      !startDate ||
-      !dueDate
-    ) {
+    if (!title || !description || !assignTo || !startDate || !dueDate) {
       return res.status(400).json({
         message: "Please fill all required fields",
       });
     }
 
-    if (new Date(dueDate) < new Date(startDate)) {
+    const parsedStart = parseDate(startDate);
+    const parsedDue = parseDate(dueDate);
+    if (!parsedStart || !parsedDue) {
+      return res.status(400).json({ message: "Invalid start or due date" });
+    }
+
+    if (parsedDue < parsedStart) {
       return res.status(400).json({
         message: "Due date must be after start date",
       });
+    }
+
+    if (priority !== undefined && !TASK_PRIORITIES.includes(priority)) {
+      return res.status(400).json({ message: "Invalid priority" });
+    }
+    if (status !== undefined && !TASK_STATUSES.includes(status)) {
+      return res.status(400).json({ message: "Invalid status" });
+    }
+
+    const assigneeError = await validateAssignees(assignTo);
+    if (assigneeError) {
+      return res.status(400).json({ message: assigneeError });
     }
 
     const task = await Task.create({
       title,
       description,
       assignTo,
-      startDate,
-      dueDate,
+      startDate: parsedStart,
+      dueDate: parsedDue,
       priority,
       remarks,
       createdBy,
@@ -66,18 +119,8 @@ exports.addTasks = async (req, res) => {
 exports.fetchAllTasks = async (req, res) => {
   try {
     const tasks = await Task.find({})
-      .sort({
-        createdAt: -1
-      })
-      .populate(
-        "assignTo createdBy comments.user",
-        "name role email profilePhoto",
-      );
-    if (!tasks) {
-      return res.status(404).json({
-        Error: "Tasks Not Found",
-      });
-    }
+      .sort({ createdAt: -1 })
+      .populate("assignTo createdBy comments.user", POPULATE_FIELDS);
     res.status(200).json(tasks);
   } catch (error) {
     res.status(500).json({
@@ -89,9 +132,8 @@ exports.fetchAllTasks = async (req, res) => {
 
 exports.deleteTask = async (req, res) => {
   try {
-    const {
-      taskId
-    } = req.params;
+    const { taskId } = req.params;
+    if (!mongoose.isValidObjectId(taskId)) return invalidId(res, "task id");
 
     const deletedTask = await Task.findByIdAndDelete(taskId);
 
@@ -113,11 +155,12 @@ exports.deleteTask = async (req, res) => {
     });
   }
 };
+
 exports.updateTasks = async (req, res) => {
   try {
-    const {
-      taskId
-    } = req.params;
+    const { taskId } = req.params;
+    if (!mongoose.isValidObjectId(taskId)) return invalidId(res, "task id");
+
     const {
       title,
       status,
@@ -126,6 +169,7 @@ exports.updateTasks = async (req, res) => {
       startDate,
       dueDate,
       assignTo,
+      remarks,
     } = req.body;
     const task = await Task.findById(taskId);
     if (!task) {
@@ -133,18 +177,52 @@ exports.updateTasks = async (req, res) => {
         message: "Task not found",
       });
     }
-    if (new Date(dueDate) < new Date(startDate)) {
+
+    let parsedStart = null;
+    let parsedDue = null;
+    if (startDate) {
+      parsedStart = parseDate(startDate);
+      if (!parsedStart) {
+        return res.status(400).json({ message: "Invalid start date" });
+      }
+    }
+    if (dueDate) {
+      parsedDue = parseDate(dueDate);
+      if (!parsedDue) {
+        return res.status(400).json({ message: "Invalid due date" });
+      }
+    }
+
+    const effectiveStart = parsedStart ?? task.startDate;
+    const effectiveDue = parsedDue ?? task.dueDate;
+    if (effectiveStart && effectiveDue && effectiveDue < effectiveStart) {
       return res.status(400).json({
         message: "Due date must be after start date",
       });
     }
-    task.title = title || task.title;
-    task.status = status || task.status;
-    task.description = description || task.description;
-    task.priority = priority || task.priority;
-    task.dueDate = dueDate || task.dueDate;
-    task.startDate = startDate || task.startDate;
-    task.assignTo = assignTo || task.assignTo;
+
+    if (status && !TASK_STATUSES.includes(status)) {
+      return res.status(400).json({ message: "Invalid status" });
+    }
+    if (priority && !TASK_PRIORITIES.includes(priority)) {
+      return res.status(400).json({ message: "Invalid priority" });
+    }
+
+    if (assignTo !== undefined) {
+      const assigneeError = await validateAssignees(assignTo);
+      if (assigneeError) {
+        return res.status(400).json({ message: assigneeError });
+      }
+      task.assignTo = assignTo;
+    }
+
+    if (title) task.title = title;
+    if (status) task.status = status;
+    if (description) task.description = description;
+    if (priority) task.priority = priority;
+    if (parsedDue) task.dueDate = parsedDue;
+    if (parsedStart) task.startDate = parsedStart;
+    if (remarks !== undefined) task.remarks = remarks ?? "";
 
     await task.save();
     res.status(200).json({
@@ -158,22 +236,30 @@ exports.updateTasks = async (req, res) => {
     });
   }
 };
+
 exports.assignTask = async (req, res) => {
   try {
-    const {
-      taskId
-    } = req.params;
-    const {
-      assignTo
-    } = req.body;
+    const { taskId } = req.params;
+    if (!mongoose.isValidObjectId(taskId)) return invalidId(res, "task id");
+
+    const { assignTo } = req.body;
+
+    const assigneeError = await validateAssignees(assignTo);
+    if (assigneeError) {
+      return res.status(400).json({ success: false, message: assigneeError });
+    }
 
     const task = await Task.findByIdAndUpdate(
-      taskId, {
-        assignTo,
-      }, {
-        returnDocument: "after"
-      },
+      taskId,
+      { assignTo },
+      UPDATE_OPTIONS,
     ).populate("assignTo", "name email");
+
+    if (!task) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Task not found" });
+    }
 
     res.status(200).json({
       success: true,
@@ -186,22 +272,46 @@ exports.assignTask = async (req, res) => {
     });
   }
 };
+
 exports.updateTaskStatus = async (req, res) => {
   try {
-    const {
-      taskId
-    } = req.params;
-    const {
-      status
-    } = req.body;
+    const { taskId } = req.params;
+    if (!mongoose.isValidObjectId(taskId)) return invalidId(res, "task id");
+
+    const { status } = req.body;
+
+    if (!TASK_STATUSES.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `status must be one of: ${TASK_STATUSES.join(", ")}`,
+      });
+    }
+
+    const task = await Task.findById(taskId).select("assignTo");
+    if (!task) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Task not found" });
+    }
+
+    if (!isAdmin(req.user) && !isAssignee(task, req.user._id)) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not allowed to update this task.",
+      });
+    }
 
     const updatedTask = await Task.findByIdAndUpdate(
-      taskId, {
-        status
-      }, {
-        returnDocument: "after"
-      },
+      taskId,
+      { status },
+      UPDATE_OPTIONS,
     ).populate("assignTo", "name email");
+
+    if (!updatedTask) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Task not found" });
+    }
 
     res.status(200).json({
       success: true,
@@ -217,16 +327,22 @@ exports.updateTaskStatus = async (req, res) => {
 
 exports.updateDueDate = async (req, res) => {
   try {
-    const {
-      taskId
-    } = req.params;
-    const {
-      dueDate
-    } = req.body;
+    const { taskId } = req.params;
+    if (!mongoose.isValidObjectId(taskId)) return invalidId(res, "task id");
+
+    const { dueDate } = req.body;
 
     if (!dueDate) {
       return res.status(400).json({
         message: "dueDate is required",
+      });
+    }
+
+    const parsedDueDate = parseDate(dueDate);
+
+    if (!parsedDueDate) {
+      return res.status(400).json({
+        message: "Invalid due date",
       });
     }
 
@@ -238,27 +354,21 @@ exports.updateDueDate = async (req, res) => {
       });
     }
 
-    const parsedDueDate = new Date(dueDate);
-
-    if (isNaN(parsedDueDate.getTime())) {
-      return res.status(400).json({
-        message: "Invalid due date",
-      });
-    }
-
-    if (parsedDueDate < task.startDate) {
+    if (task.startDate && parsedDueDate < task.startDate) {
       return res.status(400).json({
         message: "Due date must be after start date",
       });
     }
 
     const updatedTask = await Task.findByIdAndUpdate(
-      taskId, {
-        dueDate: parsedDueDate
-      }, {
-        returnDocument: "after"
-      },
+      taskId,
+      { dueDate: parsedDueDate },
+      UPDATE_OPTIONS,
     ).populate("assignTo", "name email");
+
+    if (!updatedTask) {
+      return res.status(404).json({ message: "Task not found" });
+    }
 
     return res.status(200).json({
       message: "Due date updated successfully",
@@ -274,26 +384,34 @@ exports.updateDueDate = async (req, res) => {
 
 exports.updateTasksPriority = async (req, res) => {
   try {
-    const {
-      taskId
-    } = req.params;
-    const {
-      priority
-    } = req.body;
+    const { taskId } = req.params;
+    if (!mongoose.isValidObjectId(taskId)) return invalidId(res, "task id");
+
+    const { priority } = req.body;
 
     if (!priority) {
       return res.status(400).json({
         message: "priority is required",
       });
     }
+    if (!TASK_PRIORITIES.includes(priority)) {
+      return res.status(400).json({
+        success: false,
+        message: `priority must be one of: ${TASK_PRIORITIES.join(", ")}`,
+      });
+    }
 
     const updatedTask = await Task.findByIdAndUpdate(
-      taskId, {
-        priority,
-      }, {
-        returnDocument: "after"
-      },
+      taskId,
+      { priority },
+      UPDATE_OPTIONS,
     ).populate("assignTo", "name email");
+
+    if (!updatedTask) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Task not found" });
+    }
 
     res.status(200).json({
       success: true,
@@ -309,30 +427,19 @@ exports.updateTasksPriority = async (req, res) => {
 
 exports.getMyTasks = async (req, res) => {
   try {
-    const {
-      id
-    } = req.user;
-    const totalTasks = await Task.countDocuments({
-      assignTo: id
-    });
-    const tasks = await Task.find({
-        assignTo: id
-      })
-      .sort({
-        createdAt: -1
-      })
-      .populate(
-        "assignTo createdBy comments.user",
-        "_id name role email profilePhoto",
-      );
-    if (!tasks) {
-      return res.status(404).json({
-        Error: "Tasks Not Found",
-      });
-    }
+    const userId = req.user._id;
+    const [totalTasks, tasks] = await Promise.all([
+      Task.countDocuments({ assignTo: userId }),
+      Task.find({ assignTo: userId })
+        .sort({ createdAt: -1 })
+        .populate(
+          "assignTo createdBy comments.user",
+          "_id name role email profilePhoto",
+        ),
+    ]);
     res.status(200).json({
       totalTasks,
-      tasks
+      tasks,
     });
   } catch (error) {
     res.status(500).json({
@@ -341,22 +448,13 @@ exports.getMyTasks = async (req, res) => {
     });
   }
 };
+
 exports.recentTasks = async (req, res) => {
   try {
     const tasks = await Task.find({})
-      .sort({
-        createdAt: -1
-      })
+      .sort({ createdAt: -1 })
       .limit(5)
-      .populate(
-        "assignTo createdBy comments.user",
-        "name role email profilePhoto",
-      );
-    if (!tasks) {
-      return res.status(404).json({
-        Error: "Tasks Not Found",
-      });
-    }
+      .populate("assignTo createdBy comments.user", POPULATE_FIELDS);
     res.status(200).json(tasks);
   } catch (error) {
     res.status(500).json({
@@ -365,15 +463,16 @@ exports.recentTasks = async (req, res) => {
     });
   }
 };
+
 exports.addComment = async (req, res) => {
   try {
-    const {
-      taskId
-    } = req.params;
+    const { taskId } = req.params;
+    if (!mongoose.isValidObjectId(taskId)) return invalidId(res, "task id");
+
     const message = req.body.comment;
     const userId = req.user._id;
 
-    if (!message?.trim()) {
+    if (typeof message !== "string" || !message.trim()) {
       return res.status(400).json({
         success: false,
         message: "Comment is required.",
@@ -389,15 +488,10 @@ exports.addComment = async (req, res) => {
       });
     }
 
-    // Check if user is assigned to this task
-    const isAssigned = task.assignTo.some(
-      (id) => id.toString() === userId.toString(),
-    );
+    const isCreator =
+      !!task.createdBy && task.createdBy.toString() === userId.toString();
 
-    // Optional: Allow task creator as well
-    const isCreator = task.createdBy.toString() === userId.toString();
-
-    if (!isAssigned && !isCreator) {
+    if (!isAdmin(req.user) && !isAssignee(task, userId) && !isCreator) {
       return res.status(403).json({
         success: false,
         message: "You are not allowed to comment on this task.",
@@ -428,24 +522,22 @@ exports.addComment = async (req, res) => {
 
 exports.deleteComment = async (req, res) => {
   try {
-   
-    const {
-      taskId,
-      commentId
-    } = req.params;
+    const { taskId, commentId } = req.params;
+    if (!mongoose.isValidObjectId(taskId)) return invalidId(res, "task id");
+    if (!mongoose.isValidObjectId(commentId)) {
+      return invalidId(res, "comment id");
+    }
 
-   const task = await Task.findById(taskId);
+    const task = await Task.findById(taskId);
 
+    if (!task) {
+      return res.status(404).json({
+        success: false,
+        message: "Task not found.",
+      });
+    }
 
-if (!task) {
-  return res.status(404).json({
-    success: false,
-    message: "Task not found.",
-  });
-}
-
-const comment = task.comments.id(commentId);
-
+    const comment = task.comments.id(commentId);
 
     if (!comment) {
       return res.status(404).json({
@@ -454,10 +546,10 @@ const comment = task.comments.id(commentId);
       });
     }
 
-    if (
-      req.user.role !== "admin" &&
-      !comment.user.equals(req.user._id)
-    ) {
+    const isOwner =
+      !!comment.user && comment.user.toString() === req.user._id.toString();
+
+    if (!isAdmin(req.user) && !isOwner) {
       return res.status(403).json({
         success: false,
         message: "You are not authorized to delete this comment.",
@@ -469,7 +561,7 @@ const comment = task.comments.id(commentId);
 
     await task.populate({
       path: "comments.user",
-      select: "name email profilePhoto",
+      select: "name email profilePhoto role",
     });
 
     return res.status(200).json({
@@ -489,25 +581,24 @@ const comment = task.comments.id(commentId);
 
 exports.updateComment = async (req, res) => {
   try {
-    const {
-      taskId,
-      commentId
-    } = req.params;
-    const {
-      message
-    } = req.body;
+    const { taskId, commentId } = req.params;
+    if (!mongoose.isValidObjectId(taskId)) return invalidId(res, "task id");
+    if (!mongoose.isValidObjectId(commentId)) {
+      return invalidId(res, "comment id");
+    }
 
-    if (!message || !message.trim()) {
+    const { message } = req.body;
+
+    if (typeof message !== "string" || !message.trim()) {
       return res.status(400).json({
         success: false,
         message: "Comment message is required.",
       });
     }
 
-    const task = await Task.findById(taskId).populate(
-      "comments.user",
-      "name email profilePhoto role",
-    );
+    // Not populated: comment.user stays a raw ObjectId, so the ownership
+    // check works even if the author's account was deleted.
+    const task = await Task.findById(taskId);
 
     if (!task) {
       return res.status(404).json({
@@ -526,7 +617,7 @@ exports.updateComment = async (req, res) => {
     }
 
     // Only comment owner can edit
-    if (comment.user._id.toString() !== req.user._id.toString()) {
+    if (!comment.user || comment.user.toString() !== req.user._id.toString()) {
       return res.status(403).json({
         success: false,
         message: "You are not authorized to update this comment.",
@@ -534,12 +625,11 @@ exports.updateComment = async (req, res) => {
     }
 
     comment.message = message.trim();
-    comment.createdAt = Date.now();
     comment.isEdited = true;
+    comment.editedAt = new Date();
 
     await task.save();
 
-    // Populate again because save removes populated fields
     await task.populate("comments.user", "name email profilePhoto role");
 
     return res.status(200).json({

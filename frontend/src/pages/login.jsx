@@ -1,12 +1,15 @@
-import React, { useState } from "react";
+import { useContext, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { FaFacebookF, FaGithub } from "react-icons/fa";
 import { PiXLogoBold } from "react-icons/pi";
 import axios from "axios";
 import { toast } from "sonner";
 import logo from "./../assets/logo.png";
+import { ModalContext } from "../context/modalContext";
+
 const Login = () => {
   const navigate = useNavigate();
+  const { setLoggedInUser } = useContext(ModalContext);
   const [error, setError] = useState("");
   const [formData, setFormData] = useState({
     email: "",
@@ -53,8 +56,10 @@ const Login = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (!validateForm()) return;
+    if (loading || !validateForm()) return;
 
+    setLoading(true);
+    setError("");
     try {
       const { data } = await axios.post(
         `${import.meta.env.VITE_BACKEND_URL}/api/v1/users/login`,
@@ -63,17 +68,19 @@ const Login = () => {
 
       localStorage.setItem("token", data.token);
       localStorage.setItem("user", JSON.stringify(data.user));
+      setLoggedInUser(data.user);
 
       navigate("/");
     } catch (error) {
       console.error(error);
-      toast.error(error?.response?.data?.message);
-
-      setError(
-        error.response?.data?.message ||
-          error.response?.data?.error ||
-          "Something went wrong",
-      );
+      const message =
+        error?.response?.data?.message ||
+        error?.response?.data?.error ||
+        "Something went wrong";
+      toast.error(message);
+      setError(message);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -140,25 +147,27 @@ const Login = () => {
               <span className="text-sm  text-gray-600">Remember Me</span>
             </label>
 
-            <Link
-              to="#"
-              className="text-sm text-blue-600 hover:text-blue-700  font-medium"
+            <span
+              title="Coming soon"
+              aria-disabled="true"
+              className="text-sm text-gray-400 font-medium cursor-not-allowed"
             >
               Forgot Password?
-            </Link>
+            </span>
           </div>
 
           <button
             type="submit"
-            className="w-full py-3 rounded-xl bg-linear-to-r cursor-pointer from-blue-500 to-indigo-600 text-white font-semibold hover:shadow-lg hover:scale-[1.02] transition-all duration-200"
+            disabled={loading}
+            className="w-full py-3 rounded-xl bg-linear-to-r cursor-pointer from-blue-500 to-indigo-600 text-white font-semibold hover:shadow-lg hover:scale-[1.02] transition-all duration-200 disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:scale-100"
           >
-            Sign In
+            {loading ? "Signing In..." : "Sign In"}
           </button>
 
           <p className="text-center text-sm text-gray-500">
             Don't have an account?{" "}
             <Link
-              // to="/register"
+              to="/register"
               className="text-blue-600 cursor-pointer font-semibold hover:text-blue-700"
             >
               Sign Up

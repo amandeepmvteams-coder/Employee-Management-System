@@ -1,12 +1,20 @@
-import React from "react";
 import { Navigate, Outlet } from "react-router-dom";
 
-const RoleProtectedRoute = ({ allowedRoles }) => {
-  const user = JSON.parse(localStorage.getItem("user"));
-  if (!user) {
+const getStoredRole = () => {
+  try {
+    const raw = localStorage.getItem("user");
+    return raw ? (JSON.parse(raw)?.role ?? null) : null;
+  } catch {
+    return null;
+  }
+};
+
+const RoleProtectedRoute = ({ allowedRoles = [] }) => {
+  const role = getStoredRole();
+  if (!role) {
     return <Navigate to="/login" replace />;
   }
-  if (!allowedRoles.includes(user.role)) {
+  if (!allowedRoles.includes(role)) {
     return <Navigate to="/taskManagement" replace />;
   }
   return <Outlet />;

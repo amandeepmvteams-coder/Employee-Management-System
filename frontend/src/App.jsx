@@ -1,5 +1,4 @@
-import React from "react";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import UserLayout from "./layout/userLayout";
 import Home from "./pages/home";
 import Login from "./pages/login";
@@ -23,40 +22,39 @@ const App = () => {
     <BrowserRouter>
       <Toaster richColors position="top-center" duration={2000} />
 
-      <Routes>
-        {/* Protected Route  Login Necessary */}
-        <Route element={<ProtectedRoute />}>
-          {/* User Layout With ModalContext Wrap  */}
-          <Route
-            path="/"
-            element={
-              <ModalProvider>
-                <UserLayout />
-              </ModalProvider>
-            }
-          >
-            {/* RoleProtectedRoute Access to Only Admin  */}
-            <Route element={<RoleProtectedRoute allowedRoles={["admin"]} />}>
-              <Route index element={<Home />} />
-              <Route path="/employee" element={<Employee />} />
+      {/* ModalProvider wraps all routes so login/register can update loggedInUser */}
+      <ModalProvider>
+        <Routes>
+          {/* Protected Route  Login Necessary */}
+          <Route element={<ProtectedRoute />}>
+            {/* User Layout */}
+            <Route path="/" element={<UserLayout />}>
+              {/* RoleProtectedRoute Access to Only Admin  */}
+              <Route element={<RoleProtectedRoute allowedRoles={["admin"]} />}>
+                <Route index element={<Home />} />
+                <Route path="/employee" element={<Employee />} />
+                <Route path="/addEmployee" element={<AddEmployee />} />
+                <Route path="/analytics" element={<Analytics />} />
+              </Route>
+              {/* Route Access to EveryOne  */}
+              <Route path="/attendance" element={<Attendance />} />
+              <Route path="/leave" element={<Leave />} />
+              <Route path="/taskManagement" element={<TaskManagement />} />
+              <Route path="/profile/:id" element={<Profile />} />
+              <Route path="/help" element={<Help />} />
             </Route>
-            {/* Route Access to EveryOne  */}
-            <Route path="/attendance" element={<Attendance />} />
-            <Route path="/leave" element={<Leave />} />
-            <Route path="/taskManagement" element={<TaskManagement />} />
-            <Route path="/addEmployee" element={<AddEmployee />} />
-            <Route path="/profile/:id" element={<Profile />} />
-            <Route path="/help" element={<Help />} />
-            <Route path="/analytics" element={<Analytics />} />
           </Route>
-        </Route>
 
-        {/* PublicRoute When Not Logged In  */}
-        <Route element={<PublicRoute />}>
-          <Route path="/login" element={<Login />} />
-          <Route path="/register" element={<Register />} />
-        </Route>
-      </Routes>
+          {/* PublicRoute When Not Logged In  */}
+          <Route element={<PublicRoute />}>
+            <Route path="/login" element={<Login />} />
+            <Route path="/register" element={<Register />} />
+          </Route>
+
+          {/* Unknown paths: send to root (which redirects to login / role home) */}
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </ModalProvider>
     </BrowserRouter>
   );
 };

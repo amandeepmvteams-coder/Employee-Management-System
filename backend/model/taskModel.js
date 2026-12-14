@@ -19,7 +19,7 @@ const taskSchema = new mongoose.Schema(
     ],
     startDate: {
       type: Date,
-      default: Date.now(),
+      default: Date.now,
     },
     dueDate: {
       type: Date,
@@ -33,6 +33,12 @@ const taskSchema = new mongoose.Schema(
       type: String,
       enum: ["Low", "Medium", "High"],
       default: "Medium",
+    },
+
+    remarks: {
+      type: String,
+      trim: true,
+      default: "",
     },
 
     createdBy: {
@@ -59,6 +65,10 @@ const taskSchema = new mongoose.Schema(
           type: Boolean,
           default: false,
         },
+        editedAt: {
+          type: Date,
+          default: null,
+        },
       },
     ],
   },
@@ -66,6 +76,9 @@ const taskSchema = new mongoose.Schema(
     timestamps: true,
   },
 );
+
+taskSchema.index({ assignTo: 1, createdAt: -1 });
+taskSchema.index({ createdAt: -1 });
 
 const Tasks = mongoose.model("Tasks", taskSchema);
 

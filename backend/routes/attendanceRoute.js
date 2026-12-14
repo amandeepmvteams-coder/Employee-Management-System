@@ -1,63 +1,41 @@
 const express = require("express");
 const router = express.Router();
 const attendanceController = require("./../controllers/attendanceController");
-const authMiddleware = require("./../middlewares/authMiddleware");
+const { protect, admin } = require("./../middlewares/authMiddleware");
+
+router.post("/check-in", protect, attendanceController.checkIn);
+router.put("/check-out", protect, attendanceController.checkOut);
+router.get("/today", protect, attendanceController.getTodayAttendance);
 
 router.post(
   "/add-attendance",
-  authMiddleware.protect,
+  protect,
+  admin,
   attendanceController.addAttendance,
 );
 router.patch(
   "/resume/:attendanceId",
-  // authMiddleware.protect,
+  protect,
   attendanceController.resumeAttendance,
 );
 router.get(
   "/monthly/:year/:month",
-  authMiddleware.protect,
-  authMiddleware.admin,
+  protect,
+  admin,
   attendanceController.getMonthlyAttendance,
 );
-
-router.post("/check-in", authMiddleware.protect, attendanceController.checkIn);
-
-router.put("/check-out", authMiddleware.protect, attendanceController.checkOut);
-
-router.get("/statistics", attendanceController.getAttendanceStatistics);
-
-
-
 router.get(
-  "/today",
-  authMiddleware.protect,
-  attendanceController.getTodayAttendance,
+  "/statistics",
+  protect,
+  attendanceController.getAttendanceStatistics,
 );
 
 router
   .route("/:id")
-  .get(
-    authMiddleware.protect,
-    authMiddleware.admin,
-    attendanceController.getAttendanceById,
-  )
-  .put(
-    authMiddleware.protect,
-    authMiddleware.admin,
-    attendanceController.updateAttendance,
-  )
-  .delete(
-    authMiddleware.protect,
-    authMiddleware.admin,
-    attendanceController.deleteAttendance,
-  );
+  .get(protect, admin, attendanceController.getAttendanceById)
+  .put(protect, admin, attendanceController.updateAttendance)
+  .delete(protect, admin, attendanceController.deleteAttendance);
 
-router
-  .route("/")
-  .get(
-    authMiddleware.protect,
-    authMiddleware.admin,
-    attendanceController.getAllAttendance,
-  );
+router.route("/").get(protect, admin, attendanceController.getAllAttendance);
 
 module.exports = router;

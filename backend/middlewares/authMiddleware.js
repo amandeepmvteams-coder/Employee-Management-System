@@ -3,14 +3,11 @@ const User = require("../model/userModel");
 
 exports.protect = async (req, res, next) => {
   try {
-    let token;
-
-    if (
-      req.headers.authorization &&
-      req.headers.authorization.startsWith("Bearer")
-    ) {
-      token = req.headers.authorization.split(" ")[1];
-    }
+    const authHeader = req.headers.authorization;
+    const token =
+      authHeader && authHeader.startsWith("Bearer ")
+        ? authHeader.slice(7).trim()
+        : null;
 
     if (!token) {
       return res.status(401).json({
@@ -23,19 +20,25 @@ exports.protect = async (req, res, next) => {
     const currentUser = await User.findById(decoded.id).select("-password");
 
     if (!currentUser) {
-      return res.status(404).json({
+      return res.status(401).json({
         message: "User not found",
       });
     }
 
-    req.user = currentUser;
+    if (currentUser.status === "Inactive") {
+      return res.status(403).json({
+        message: "Account is inactive",
+      });
+    }
 
-    next();
-  } catch (error) {
-    res.status(401).json({
+    req.user = currentUser;
+  } catch {
+    return res.status(401).json({
       message: "Token invalid or expired",
     });
   }
+
+  next();
 };
 
 exports.admin = (req, res, next) => {

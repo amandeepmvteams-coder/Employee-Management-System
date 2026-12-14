@@ -1,10 +1,46 @@
-import React, { useContext, useState } from "react";
+import { useContext, useState } from "react";
 import { RxCross1 } from "react-icons/rx";
 import { ModalContext } from "../context/modalContext";
 import { useRef } from "react";
 import { useEffect } from "react";
 import axios from "axios";
 import { toast } from "sonner";
+
+const EMPTY_FORM = {
+  name: "",
+  email: "",
+  password: "",
+  phone: "",
+  profilePhoto: "",
+  department: "",
+  designation: "",
+  status: "Active",
+  address: "",
+  dateOfBirth: "",
+  gender: "",
+  weeklyOffs: [],
+};
+
+const formFromEmployee = (employee) =>
+  employee
+    ? {
+        name: employee.name || "",
+        email: employee.email || "",
+        password: "",
+        phone: employee.phone || "",
+        profilePhoto: employee.profilePhoto || "",
+        department: employee.department || "",
+        designation: employee.designation || "",
+        status: employee.status || "Active",
+        address: employee.address || "",
+        // dateOfBirth is stored at UTC midnight, so the ISO date part is correct.
+        dateOfBirth: employee.dateOfBirth
+          ? String(employee.dateOfBirth).split("T")[0]
+          : "",
+        gender: employee.gender || "",
+        weeklyOffs: employee.weeklyOffs || [],
+      }
+    : EMPTY_FORM;
 
 const AddEmployee = () => {
   const [uploading, setUploading] = useState(false);
@@ -14,45 +50,16 @@ const AddEmployee = () => {
     setIsAddEmployeeOpen,
     editingEmployee,
     setEditingEmployee,
-    refreshEmployee,
     setRefreshEmployee,
   } = useContext(ModalContext);
   const formRef = useRef(null);
+  const isEditing = Boolean(editingEmployee);
 
-  const [formData, setFormData] = useState({
-    name: "",
-    email: "",
-    password: "",
-    phone: "",
-    profilePhoto: "",
-    department: "",
-    designation: "",
-    status: "Active",
-    address: "",
-    dateOfBirth: "",
-    gender: "",
-    weeklyOffs: [],
-  });
-  useEffect(() => {
-    if (editingEmployee) {
-      setFormData({
-        name: editingEmployee.name || "",
-        email: editingEmployee.email || "",
-        password: "",
-        phone: editingEmployee.phone || "",
-        profilePhoto: editingEmployee.profilePhoto || "",
-        department: editingEmployee.department || "",
-        designation: editingEmployee.designation || "",
-        status: editingEmployee.status || "Active",
-        address: editingEmployee.address || "",
-        dateOfBirth: editingEmployee.dateOfBirth
-          ? editingEmployee.dateOfBirth.split("T")[0]
-          : "",
-        gender: editingEmployee.gender || "",
-        weeklyOffs: editingEmployee.weeklyOffs || [],
-      });
-    }
-  }, [editingEmployee]);
+  // The modal is mounted only while open, so the form can be initialised
+  // straight from the employee being edited (no sync effect needed).
+  const [formData, setFormData] = useState(() =>
+    formFromEmployee(editingEmployee),
+  );
 
   useEffect(() => {
     const clickOutsideFunction = (event) => {
@@ -67,7 +74,7 @@ const AddEmployee = () => {
     return () => {
       document.removeEventListener("mousedown", clickOutsideFunction);
     };
-  }, [setIsAddEmployeeOpen]);
+  }, [setIsAddEmployeeOpen, setEditingEmployee]);
 
   // Image Upload
   const handleImageUpload = async (e) => {
@@ -96,7 +103,7 @@ const AddEmployee = () => {
       }));
     } catch (error) {
       console.error("Image Upload Error:", error);
-      toast.error(error?.response?.data?.message);
+      toast.error(error?.response?.data?.message || "Image upload failed");
     } finally {
       setUploading(false);
     }
@@ -115,10 +122,14 @@ const AddEmployee = () => {
     e.preventDefault();
 
     try {
-      if (editingEmployee) {
+      if (isEditing) {
+        // Blank password in edit mode means "keep the current password".
+        const payload = { ...formData };
+        if (!payload.password) delete payload.password;
+
         await axios.put(
           `${import.meta.env.VITE_BACKEND_URL}/api/v1/employee/${editingEmployee._id}`,
-          formData,
+          payload,
           {
             headers: {
               authorization: `Bearer ${token}`,
@@ -127,23 +138,6 @@ const AddEmployee = () => {
         );
 
         toast.success("Employee updated successfully");
-        setRefreshEmployee((prev) => !prev);
-        setFormData({
-          name: "",
-          email: "",
-          password: "",
-          phone: "",
-          profilePhoto: "",
-          department: "",
-          designation: "",
-          status: "",
-          address: "",
-          dateOfBirth: "",
-          gender: "",
-          weeklyOffs: [],
-        });
-        setIsAddEmployeeOpen(false);
-        setEditingEmployee(null);
       } else {
         await axios.post(
           `${import.meta.env.VITE_BACKEND_URL}/api/v1/employee/add-employee`,
@@ -156,27 +150,17 @@ const AddEmployee = () => {
         );
 
         toast.success("Employee added successfully");
-        setRefreshEmployee((prev) => !prev);
-        setFormData({
-          name: "",
-          email: "",
-          password: "",
-          phone: "",
-          profilePhoto: "",
-          department: "",
-          designation: "",
-          status: "",
-          address: "",
-          dateOfBirth: "",
-          gender: "",
-          weeklyOffs: [],
-        });
-        setIsAddEmployeeOpen(false);
-        setEditingEmployee(null);
       }
+      setRefreshEmployee((prev) => !prev);
+      setFormData(EMPTY_FORM);
+      setIsAddEmployeeOpen(false);
+      setEditingEmployee(null);
     } catch (error) {
       console.error(error);
-      toast.error(error?.response?.data?.message);
+      toast.error(
+        error?.response?.data?.message ||
+          (isEditing ? "Failed to update employee" : "Failed to add employee"),
+      );
     }
   };
 
@@ -196,7 +180,7 @@ const AddEmployee = () => {
           className="absolute top-5 right-5 text-black cursor-pointer font-bold"
         />
         <h2 className="text-2xl md:text-3xl font-bold text-slate-800  mb-4 md:mb-6">
-          {editingEmployee ? "Edit Employee" : "Add Employee"}
+          {isEditing ? "Edit Employee" : "Add Employee"}
         </h2>
 
         <form
@@ -243,11 +227,14 @@ const AddEmployee = () => {
             <input
               type="password"
               name="password"
-              placeholder="Enter password"
+              placeholder={
+                isEditing ? "Leave blank to keep current" : "Enter password"
+              }
               value={formData.password}
               onChange={handleChange}
+              autoComplete="new-password"
               className="w-full border rounded-lg px-2 py-1 focus:ring-2 focus:ring-blue-500 placeholder:text-sm placeholder:text-gray-400 outline-none"
-              required
+              required={!isEditing}
             />
           </div>
 
@@ -440,9 +427,9 @@ const AddEmployee = () => {
             >
               {uploading
                 ? "Uploading..."
-                : editingEmployee
+                : isEditing
                   ? "Update Employee"
-                  : "Add "}
+                  : "Add Employee"}
             </button>
           </div>
         </form>

@@ -1,11 +1,23 @@
-import React, { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { MdSupervisorAccount } from "react-icons/md";
-import { FaArrowUp, FaArrowDown } from "react-icons/fa6";
 import { IoPersonAdd, IoBag } from "react-icons/io5";
 import { BsPersonXFill } from "react-icons/bs";
 import axios from "axios";
 import { toast } from "sonner";
 import { ModalContext } from "../context/modalContext";
+
+const formatDate = (value, timeZone) => {
+  if (!value) return "-";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "-";
+  return d.toLocaleDateString("en-GB", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    ...(timeZone ? { timeZone } : {}),
+  });
+};
+
 const Home = () => {
   const [totalEmployees, setTotalEmployees] = useState(0);
   const [newUsers, setNewUsers] = useState(0);
@@ -15,10 +27,14 @@ const Home = () => {
   const [presentToday, setPresentToday] = useState(0);
   const token = localStorage.getItem("token");
   const { dark, loggedInUser } = useContext(ModalContext);
+  const role = loggedInUser?.role;
 
-  const fetchDashboard = async () => {
-    try {
-      if (loggedInUser.role === "admin") {
+  useEffect(() => {
+    if (role !== "admin") return;
+    let ignore = false;
+
+    const fetchDashboard = async () => {
+      try {
         const response = await axios.get(
           `${import.meta.env.VITE_BACKEND_URL}/api/v1/employee/dashboard`,
           {
@@ -27,23 +43,29 @@ const Home = () => {
             },
           },
         );
-
-        setRecentUsers(response?.data?.recentEmployees);
-        setRecentTasks(response?.data?.recentTasks);
-        setTotalEmployees(response?.data?.totalEmployees);
-        setNewUsers(response?.data?.CountNewEmployees);
-        setOnLeaveToday(response?.data?.onLeaveToday);
-        setPresentToday(response?.data?.todayPresent);
+        if (ignore) return;
+        const data = response?.data || {};
+        setRecentUsers(data.recentEmployees || []);
+        setRecentTasks(data.recentTasks || []);
+        setTotalEmployees(data.totalEmployees ?? 0);
+        setNewUsers(data.CountNewEmployees ?? 0);
+        setOnLeaveToday(data.onLeaveToday ?? 0);
+        setPresentToday(data.todayPresent ?? 0);
+      } catch (error) {
+        if (ignore) return;
+        console.log(error?.message);
+        toast.error(
+          error?.response?.data?.message || "Failed to load dashboard",
+        );
       }
-      return;
-    } catch (error) {
-      console.log(error.message);
-      toast.error(error?.response?.data?.message);
-    }
-  };
-  useEffect(() => {
+    };
+
     fetchDashboard();
-  }, []);
+    return () => {
+      ignore = true;
+    };
+  }, [role, token]);
+
   return (
     <div
       className={`min-h-screen  p-4 md:p-8 lg:p-10 transition-colors duration-200 ${dark ? "bg-gray-900" : "bg-gray-50"}`}
@@ -84,17 +106,6 @@ const Home = () => {
             </h2>
 
             <p className="text-gray-700 font-semibold mt-2">Total Employees</p>
-
-            <div className="flex items-center gap-2 mt-3 text-sm">
-              <span
-                className={`flex items-center gap-1 font-semibold  text-green-600 `}
-              >
-                <FaArrowUp />
-                +5%
-              </span>
-
-              <span className="text-gray-500">vs last month</span>
-            </div>
           </div>
           {/* NEW EMPLOYEE  */}
           <div
@@ -109,17 +120,6 @@ const Home = () => {
             <h2 className="text-3xl font-bold text-gray-900">{newUsers}</h2>
 
             <p className="text-gray-700 font-semibold mt-2">New Employees</p>
-
-            <div className="flex items-center gap-2 mt-3 text-sm">
-              <span
-                className={`flex items-center gap-1 font-semibold  text-green-600 `}
-              >
-                <FaArrowUp />
-                +3.2%
-              </span>
-
-              <span className="text-gray-500">vs last month</span>
-            </div>
           </div>
           {/* ON LEAVE  */}
           <div
@@ -134,17 +134,6 @@ const Home = () => {
             <h2 className="text-3xl font-bold text-gray-900">{onLeaveToday}</h2>
 
             <p className="text-gray-700 font-semibold mt-2">On Leave</p>
-
-            <div className="flex items-center gap-2 mt-3 text-sm">
-              <span
-                className={`flex items-center gap-1 font-semibold  text-red-600 `}
-              >
-                <FaArrowDown />
-                -2%
-              </span>
-
-              <span className="text-gray-500">vs last month</span>
-            </div>
           </div>
           {/* JOB APPLICATIONS  */}
           <div
@@ -159,17 +148,6 @@ const Home = () => {
             <h2 className="text-3xl font-bold text-gray-900">{presentToday}</h2>
 
             <p className="text-gray-700 font-semibold mt-2">Present Today</p>
-
-            <div className="flex items-center gap-2 mt-3 text-sm">
-              <span
-                className={`flex items-center gap-1 font-semibold  text-green-600 `}
-              >
-                <FaArrowUp />
-                +8%
-              </span>
-
-              <span className="text-gray-500">vs last month</span>
-            </div>
           </div>
         </div>
 
@@ -209,6 +187,16 @@ const Home = () => {
                   </thead>
 
                   <tbody>
+                    {recentTasks?.length === 0 && (
+                      <tr>
+                        <td
+                          colSpan={6}
+                          className="text-center py-10 text-sm text-gray-400"
+                        >
+                          No recent tasks
+                        </td>
+                      </tr>
+                    )}
                     {recentTasks?.map((task, index) => (
                       <tr
                         key={task._id}
@@ -250,14 +238,7 @@ const Home = () => {
                           </div>
                         </td>
                         <td className="px-3 py-2.5 text-sm whitespace-nowrap text-gray-700">
-                          {new Date(task.startDate).toLocaleDateString(
-                            "en-GB",
-                            {
-                              month: "short",
-                              day: "numeric",
-                              year: "numeric",
-                            },
-                          )}
+                          {formatDate(task.startDate)}
                         </td>
 
                         <td className="px-3 py-2.5 text-left">
@@ -279,6 +260,11 @@ const Home = () => {
           <div className="bg-white rounded-2xl shadow-sm p-6 min-h-87.5">
             <h3 className="text-lg font-semibold mb-4 ">Recent Employees</h3>
             <div className="flex flex-col items-center justify-center gap-1 h-auto">
+              {recentUsers.length === 0 && (
+                <p className="py-10 text-sm text-gray-400">
+                  No recent employees
+                </p>
+              )}
               {recentUsers.map((user) => (
                 <div
                   key={user._id}
@@ -305,11 +291,7 @@ const Home = () => {
                     </h2>
 
                     <p className="text-xs text-gray-400 font-semibold">
-                      {new Date(user.joiningDate).toLocaleDateString("en-GB", {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                      })}
+                      {formatDate(user.joiningDate, "UTC")}
                     </p>
                   </div>
                 </div>

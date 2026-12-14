@@ -1,26 +1,37 @@
 import { Navigate, Outlet } from "react-router-dom";
 import { jwtDecode } from "jwt-decode";
 
-const ProtectedRoute = () => {
-  const token = localStorage.getItem("token");
-
-  if (!token) {
-    return <Navigate to="/login" replace />;
-  }
-
+const getStoredUser = () => {
   try {
-    const decoded = jwtDecode(token);
+    const raw = localStorage.getItem("user");
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+};
 
-    if (decoded.exp * 1000 < Date.now()) {
-      localStorage.removeItem("token");
-      return <Navigate to="/login" replace />;
-    }
+// Returns true when the stored token decodes and has not expired.
+const hasValidToken = () => {
+  const token = localStorage.getItem("token");
+  if (!token) return false;
+  try {
+    const { exp } = jwtDecode(token);
+    return !exp || exp * 1000 > Date.now();
+  } catch {
+    return false;
+  }
+};
 
-    return <Outlet />;
-  } catch (error) {
+const ProtectedRoute = () => {
+  const isValid = hasValidToken() && Boolean(getStoredUser());
+
+  if (!isValid) {
     localStorage.removeItem("token");
+    localStorage.removeItem("user");
     return <Navigate to="/login" replace />;
   }
+
+  return <Outlet />;
 };
 
 export default ProtectedRoute;

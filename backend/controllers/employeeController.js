@@ -1,18 +1,44 @@
-const User = require("../model/userModel");
-const jwt = require("jsonwebtoken");
+const mongoose = require("mongoose");
 const bcrypt = require("bcrypt");
+const User = require("../model/userModel");
 const Leave = require("../model/leaveModel");
 const Attendance = require("../model/attendanceModel");
-const {
-  getISTDayRange
-} = require("../utils/date");
+const { getISTDayRange } = require("../utils/date");
 const Tasks = require("../model/taskModel");
+
+const WEEK_DAYS = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+];
+const LIMITED_EMPLOYEE_FIELDS =
+  "_id name email profilePhoto department designation";
+const MAX_SEARCH_LENGTH = 100;
+const MAX_PAGE_LIMIT = 100;
+const MIN_PASSWORD_LENGTH = 6;
+
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const normalizeEmail = (email) =>
+  typeof email === "string" ? email.trim().toLowerCase() : email;
+
+const isValidWeeklyOffs = (weeklyOffs) =>
+  Array.isArray(weeklyOffs) &&
+  weeklyOffs.every((day) => WEEK_DAYS.includes(day));
+
+const toPositiveInt = (value) => {
+  const n = Number.parseInt(value, 10);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
 
 exports.addEmployee = async (req, res) => {
   try {
     const {
       name,
-      email,
       password,
       profilePhoto,
       phone,
@@ -24,6 +50,7 @@ exports.addEmployee = async (req, res) => {
       gender,
       weeklyOffs,
     } = req.body;
+    const email = normalizeEmail(req.body.email);
 
     if (
       !name ||
@@ -43,9 +70,19 @@ exports.addEmployee = async (req, res) => {
       });
     }
 
-    const existingEmployee = await User.findOne({
-      email
-    });
+    if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({
+        message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters`,
+      });
+    }
+
+    if (weeklyOffs !== undefined && !isValidWeeklyOffs(weeklyOffs)) {
+      return res.status(400).json({
+        message: "weeklyOffs must be an array of valid week days",
+      });
+    }
+
+    const existingEmployee = await User.findOne({ email });
 
     if (existingEmployee) {
       return res.status(409).json({
@@ -73,7 +110,7 @@ exports.addEmployee = async (req, res) => {
 
     employee.password = undefined;
 
-    res.status(200).json({
+    res.status(201).json({
       message: "Employee added successfully",
       employee,
     });
@@ -83,15 +120,17 @@ exports.addEmployee = async (req, res) => {
     });
   }
 };
+
 exports.updateEmployee = async (req, res) => {
   try {
-    const {
-      id
-    } = req.params;
+    const { id } = req.params;
+
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ message: "Invalid employee id" });
+    }
 
     const {
       name,
-      email,
       password,
       profilePhoto,
       phone,
@@ -103,6 +142,7 @@ exports.updateEmployee = async (req, res) => {
       gender,
       weeklyOffs,
     } = req.body;
+    const email = normalizeEmail(req.body.email);
 
     const employee = await User.findById(id);
 
@@ -112,10 +152,26 @@ exports.updateEmployee = async (req, res) => {
       });
     }
 
-    if (email && email !== employee.email) {
-      const existingEmployee = await User.findOne({
-        email
+    if (weeklyOffs !== undefined && !isValidWeeklyOffs(weeklyOffs)) {
+      return res.status(400).json({
+        message: "weeklyOffs must be an array of valid week days",
       });
+    }
+
+    // Password is optional on update: empty/missing keeps the current one.
+    const hasNewPassword =
+      password !== undefined && password !== null && password !== "";
+    if (
+      hasNewPassword &&
+      (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH)
+    ) {
+      return res.status(400).json({
+        message: `Password must be at least ${MIN_PASSWORD_LENGTH} characters`,
+      });
+    }
+
+    if (email && email !== employee.email) {
+      const existingEmployee = await User.findOne({ email });
 
       if (existingEmployee) {
         return res.status(409).json({
@@ -124,19 +180,21 @@ exports.updateEmployee = async (req, res) => {
       }
     }
 
-    employee.name = name || employee.name;
-    employee.email = email || employee.email;
-    employee.profilePhoto = profilePhoto || employee.profilePhoto;
-    employee.phone = phone || employee.phone;
-    employee.department = department || employee.department;
-    employee.designation = designation || employee.designation;
-    employee.status = status || employee.status;
-    employee.dateOfBirth = dateOfBirth || employee.dateOfBirth;
-    employee.address = address || employee.address;
-    employee.gender = gender || employee.gender;
-    employee.weeklyOffs = weeklyOffs || employee.weeklyOffs;
+    // Required fields: only replace when a non-empty value is given.
+    if (name) employee.name = name;
+    if (email) employee.email = email;
+    if (status) employee.status = status;
+    // Optional fields: allow clearing them with "" / null.
+    if (profilePhoto !== undefined) employee.profilePhoto = profilePhoto ?? "";
+    if (phone !== undefined) employee.phone = phone;
+    if (department !== undefined) employee.department = department;
+    if (designation !== undefined) employee.designation = designation;
+    if (dateOfBirth !== undefined) employee.dateOfBirth = dateOfBirth || null;
+    if (address !== undefined) employee.address = address;
+    if (gender !== undefined) employee.gender = gender || undefined;
+    if (weeklyOffs !== undefined) employee.weeklyOffs = weeklyOffs;
 
-    if (password) {
+    if (hasNewPassword) {
       employee.password = await bcrypt.hash(password, 10);
     }
 
@@ -154,17 +212,47 @@ exports.updateEmployee = async (req, res) => {
     });
   }
 };
+
 exports.deleteEmployee = async (req, res) => {
   try {
-    const {
-      id
-    } = req.params;
-    const employee = await User.findByIdAndDelete(id);
+    const { id } = req.params;
+
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ message: "Invalid employee id" });
+    }
+
+    if (req.user && req.user._id.toString() === id) {
+      return res.status(400).json({
+        message: "You cannot delete your own account",
+      });
+    }
+
+    const employee = await User.findById(id);
     if (!employee) {
       return res.status(404).json({
         message: "employee not found",
       });
     }
+
+    if (employee.role === "admin") {
+      return res.status(403).json({
+        message: "Admin accounts cannot be deleted",
+      });
+    }
+
+    await User.deleteOne({ _id: employee._id });
+
+    // Cascade: remove the employee's attendance and leave records and
+    // unassign them from tasks (their comments are kept).
+    await Promise.all([
+      Attendance.deleteMany({ employee: employee._id }),
+      Leave.deleteMany({ employee: employee._id }),
+      Tasks.updateMany(
+        { assignTo: employee._id },
+        { $pull: { assignTo: employee._id } },
+      ),
+    ]);
+
     res.status(200).json({
       message: "Employee deleted Succesfully",
     });
@@ -177,57 +265,56 @@ exports.deleteEmployee = async (req, res) => {
 
 exports.fetchEmployeeOnly = async (req, res) => {
   try {
-    const page = req.query.page ? Number(req.query.page) : null;
-    const limit = req.query.limit ? Number(req.query.limit) : null;
-    const search = req.query.search?.trim() || "";
+    const page = toPositiveInt(req.query.page);
+    const requestedLimit = toPositiveInt(req.query.limit);
+    const limit = requestedLimit ? Math.min(requestedLimit, MAX_PAGE_LIMIT) : null;
+    const rawSearch =
+      typeof req.query.search === "string" ? req.query.search.trim() : "";
+    const search = rawSearch.slice(0, MAX_SEARCH_LENGTH);
+    const isAdmin = req.user?.role === "admin";
 
     const filter = {
       role: "employee",
       status: {
-        $ne: "Inactive"
+        $ne: "Inactive",
       },
     };
 
     if (search) {
-      filter.$or = [{
-          name: {
-            $regex: search,
-            $options: "i"
-          }
-        },
-        {
-          email: {
-            $regex: search,
-            $options: "i"
-          }
-        },
+      const pattern = escapeRegex(search);
+      filter.$or = [
+        { name: { $regex: pattern, $options: "i" } },
+        { email: { $regex: pattern, $options: "i" } },
       ];
     }
 
     const totalEmployees = await User.countDocuments(filter);
 
-    let query = User.find(filter).sort({
-      createdAt: -1
-    });
+    let query = User.find(filter)
+      .select(isAdmin ? "-password" : LIMITED_EMPLOYEE_FIELDS)
+      .sort({ createdAt: -1 });
 
     if (page && limit) {
-      const skip = (page - 1) * limit;
-      query = query.skip(skip).limit(limit).lean();
+      query = query.skip((page - 1) * limit).limit(limit);
     }
 
-    const employees = await query;
+    const employees = await query.lean();
+    const totalPages = page && limit ? Math.ceil(totalEmployees / limit) : 0;
 
     res.status(200).json({
       totalEmployees,
       employees,
-      pagination: page && limit ? {
-        totalEmployees,
-        currentPage: page,
-        totalPages: Math.ceil(totalEmployees / limit),
-        limit,
-        hasNextPage: page < Math.ceil(totalEmployees / limit),
-        hasPrevPage: page > 1,
-      } : null,
+      pagination:
+        page && limit
+          ? {
+              totalEmployees,
+              currentPage: page,
+              totalPages,
+              limit,
+              hasNextPage: page < totalPages,
+              hasPrevPage: page > 1,
+            }
+          : null,
     });
   } catch (error) {
     res.status(500).json({
@@ -238,76 +325,70 @@ exports.fetchEmployeeOnly = async (req, res) => {
 
 exports.fetchDashboard = async (req, res) => {
   try {
-    const recentEmployees = await User.find({
-        role: "employee"
-      })
-      .sort({
-        createdAt: -1
-      })
-      .limit(5)
-      .lean();
-
-    const {
-      start,
-      end
-    } = getISTDayRange();
+    const { start, end } = getISTDayRange();
 
     const oneMonthAgo = new Date(start);
     oneMonthAgo.setMonth(oneMonthAgo.getMonth() - 1);
 
     const [
+      recentEmployees,
       todayPresent,
-      onLeaveToday,
+      leaveAttendanceIds,
+      approvedLeaveIds,
       CountNewEmployees,
       totalEmployees,
       recentTasks,
     ] = await Promise.all([
+      User.find({ role: "employee" })
+        .select("-password")
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .lean(),
+
       Attendance.countDocuments({
         status: "Present",
-        date: {
-          $gte: start,
-          $lte: end,
-        },
+        date: { $gte: start, $lte: end },
       }),
 
-      Attendance.countDocuments({
+      Attendance.distinct("employee", {
         status: "Leave",
-        date: {
-          $gte: start,
-          $lte: end,
-        },
+        date: { $gte: start, $lte: end },
+      }),
+
+      Leave.distinct("employee", {
+        status: "Approved",
+        $or: [
+          // Multi-day leave covering today
+          { startDate: { $lte: end }, endDate: { $gte: start } },
+          // HalfDay (endDate null/missing) on today
+          {
+            endDate: null,
+            startDate: { $gte: start, $lte: end },
+          },
+        ],
       }),
 
       User.countDocuments({
         role: "employee",
-        createdAt: {
-          $gte: oneMonthAgo,
-        },
+        createdAt: { $gte: oneMonthAgo },
       }),
       User.countDocuments({
         role: "employee",
-        status: {
-          $ne: "Inactive"
-        },
+        status: { $ne: "Inactive" },
       }),
       Tasks.find({})
-      .sort({
-        createdAt: -1
-      })
-      .limit(5)
-      .populate(
-        "assignTo createdBy comments.user",
-        "name role email profilePhoto",
-      )
-      .lean(),
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .populate(
+          "assignTo createdBy comments.user",
+          "name role email profilePhoto",
+        )
+        .lean(),
     ]);
 
-    if (!recentEmployees.length) {
-      return res.status(404).json({
-        success: false,
-        message: "No employees found",
-      });
-    }
+    const onLeaveToday = new Set(
+      [...leaveAttendanceIds, ...approvedLeaveIds].map((id) => id.toString()),
+    ).size;
 
     res.status(200).json({
       success: true,
@@ -325,12 +406,22 @@ exports.fetchDashboard = async (req, res) => {
     });
   }
 };
+
 exports.employeeDetails = async (req, res) => {
   try {
-    const {
-      id
-    } = req.params;
-    const employee = await User.findById(id).lean();
+    const { id } = req.params;
+
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ message: "Invalid employee id" });
+    }
+
+    if (req.user?.role !== "admin" && req.user?._id.toString() !== id) {
+      return res.status(403).json({
+        message: "You are not allowed to view this employee",
+      });
+    }
+
+    const employee = await User.findById(id).select("-password").lean();
     if (!employee) {
       return res.status(404).json({
         message: "employee not found",
@@ -343,6 +434,7 @@ exports.employeeDetails = async (req, res) => {
     });
   }
 };
+
 exports.fetchEmpoyeeCountByDepartment = async (req, res) => {
   try {
     const departmentStats = await User.aggregate([{

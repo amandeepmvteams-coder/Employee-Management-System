@@ -1,27 +1,27 @@
-import React, { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { CiSettings, CiMail } from "react-icons/ci";
 import { GiHamburgerMenu } from "react-icons/gi";
 import { RiSunLine } from "react-icons/ri";
 import { IoMdHelpCircleOutline } from "react-icons/io";
 import { PiNewspaperThin } from "react-icons/pi";
-import {
-  IoNotificationsOutline,
-  IoPersonSharp,
-  IoCalendarOutline,
-} from "react-icons/io5";
+import { IoPersonSharp } from "react-icons/io5";
 import { FaAngleDown } from "react-icons/fa6";
 import { LuLogOut } from "react-icons/lu";
 import { MdDarkMode } from "react-icons/md";
 
-import Searchbar from "./searchbar";
 import MenuItem from "./menuItem";
 import { ModalContext } from "../context/modalContext";
 
 const Navbar = () => {
-  const { isNavOpen, setIsNavOpen, dark, setDark } = useContext(ModalContext);
+  const {
+    isNavOpen,
+    setIsNavOpen,
+    dark,
+    setDark,
+    loggedInUser,
+    setLoggedInUser,
+  } = useContext(ModalContext);
 
-  const [loggedInUser, setLoggedInUser] = useState({});
   const [openProfile, setOpenProfile] = useState(false);
 
   const profileRef = useRef(null);
@@ -39,20 +39,10 @@ const Navbar = () => {
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
 
-  useEffect(() => {
-    try {
-      const user = localStorage.getItem("user");
-
-      if (user) {
-        setLoggedInUser(JSON.parse(user));
-      }
-    } catch (error) {
-      console.error("Invalid user data");
-    }
-  }, []);
-
   const handleLogout = () => {
-    localStorage.clear();
+    localStorage.removeItem("token");
+    localStorage.removeItem("user");
+    setLoggedInUser(null);
     navigate("/login", { replace: true });
   };
 
@@ -83,12 +73,8 @@ const Navbar = () => {
           <GiHamburgerMenu />
         </button>
 
-        <div className="hidden lg:block">
-          <Searchbar />
-        </div>
-
         <div className="flex items-center gap-5 mx-2">
-          {loggedInUser.role === "admin" && (
+          {loggedInUser?.role === "admin" && (
             <Link
               to="/analytics"
               className={`text-sm font-medium transition-colors duration-200 ${
@@ -239,12 +225,6 @@ const Navbar = () => {
                 icon={<IoMdHelpCircleOutline />}
                 title="Help Center"
                 url="/help"
-                setOpenProfile={setOpenProfile}
-              />
-
-              <MenuItem
-                icon={<CiSettings />}
-                title="Account Settings"
                 setOpenProfile={setOpenProfile}
               />
             </div>

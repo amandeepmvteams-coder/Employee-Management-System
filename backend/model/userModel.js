@@ -1,6 +1,5 @@
 const mongoose = require("mongoose");
 const Validator = require("validator");
-const bcrypt = require("bcrypt");
 
 const userSchema = new mongoose.Schema(
   {
@@ -103,6 +102,8 @@ const userSchema = new mongoose.Schema(
     timestamps: true,
   },
 );
+
+userSchema.index({ role: 1, status: 1, createdAt: -1 });
 
 const User = mongoose.model("User", userSchema);
 

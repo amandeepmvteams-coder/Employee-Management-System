@@ -1,14 +1,9 @@
-import React, { useState } from "react";
-import { RxDashboard } from "react-icons/rx";
-import { FaChevronDown } from "react-icons/fa6";
-import { Link, NavLink, useNavigate } from "react-router-dom";
-import { useContext } from "react";
+import { useContext, useEffect, useRef } from "react";
+import { NavLink } from "react-router-dom";
 import { ModalContext } from "../context/modalContext";
-import { useRef } from "react";
-import { useEffect } from "react";
 import logo from "./../assets/logo.png";
 const Sidebar = () => {
-  const { isAddEmployeeOpen, dark, isNavOpen, setIsNavOpen, loggedInUser } =
+  const { dark, isNavOpen, setIsNavOpen, loggedInUser } =
     useContext(ModalContext);
   const sidebarRef = useRef(null);
 
@@ -23,7 +18,7 @@ const Sidebar = () => {
     return () => {
       document.removeEventListener("mousedown", clickOutsideFunction);
     };
-  }, []);
+  }, [setIsNavOpen]);
 
   return (
     <aside
@@ -53,7 +48,7 @@ const Sidebar = () => {
 
       <div className="lg:p-8">
         <div className="overflow-hidden transition-colors duration-200 ease-in-out max-h-96 opacity-100 mt-4">
-          {loggedInUser.role === "admin" ? (
+          {loggedInUser?.role === "admin" ? (
             <nav className="flex flex-col gap-4 font-semibold">
               <NavLink
                 to="/"

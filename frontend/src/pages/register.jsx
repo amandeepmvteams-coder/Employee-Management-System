@@ -1,93 +1,200 @@
-import React from "react";
-import { Link } from "react-router-dom";
-import { FaFacebookF } from "react-icons/fa6";
-import { PiXLogoBold } from "react-icons/pi";
-import { FaGithub } from "react-icons/fa6";
+import { useContext, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import axios from "axios";
+import { toast } from "sonner";
+import logo from "./../assets/logo.png";
+import { ModalContext } from "../context/modalContext";
+
+const inputClass =
+  "w-full px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition";
 
 const Register = () => {
+  const navigate = useNavigate();
+  const { setLoggedInUser } = useContext(ModalContext);
+  const [formData, setFormData] = useState({
+    name: "",
+    email: "",
+    password: "",
+    confirmPassword: "",
+  });
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const handleChange = (e) => {
+    setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+  };
+
+  const validateForm = () => {
+    const { name, email, password, confirmPassword } = formData;
+    if (!name.trim()) return "Name is required";
+    if (!email.trim()) return "Email is required";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return "Please enter a valid email";
+    }
+    if (password.length < 6) return "Password must be at least 6 characters";
+    if (password !== confirmPassword) return "Passwords do not match";
+    return "";
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (loading) return;
+
+    const validationError = validateForm();
+    if (validationError) {
+      toast.error(validationError);
+      setError(validationError);
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+    try {
+      const { data } = await axios.post(
+        `${import.meta.env.VITE_BACKEND_URL}/api/v1/users/register`,
+        {
+          name: formData.name.trim(),
+          email: formData.email.trim(),
+          password: formData.password,
+        },
+      );
+
+      localStorage.setItem("token", data.token);
+      localStorage.setItem("user", JSON.stringify(data.user));
+      setLoggedInUser(data.user);
+      toast.success(data?.message || "Account created");
+
+      navigate("/");
+    } catch (err) {
+      console.error(err);
+      const message =
+        err?.response?.data?.message ||
+        err?.response?.data?.error ||
+        "Something went wrong";
+      toast.error(message);
+      setError(message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
-    <div className="relative w-screen h-screen p-5  bg-[url('/bg-image.jpg')] opacity-95 bg-cover bg-center  ">
-      <div className="absolute top-30 left-60  flex flex-col justify-center items-center gap-5 w-112.5  rounded-3xl bg-white/95 shadow-2xl px-6  py-10 ">
-        <div className="flex items-center justify-center gap-4">
-          <img src="logo.png" alt="logo" className="w-12 h-12 " />
-          <h1 className="font-bold text-2xl">EmployeeHub</h1>
+    <div className="min-h-screen bg-[url('/bg-image.jpg')] bg-cover bg-center bg-no-repeat flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/30"></div>
+
+      <div className="relative w-full max-w-md bg-white/95 backdrop-blur-md rounded-3xl shadow-2xl p-8 sm:p-10">
+        <div className="flex items-center justify-center gap-3 mb-6">
+          <img src={logo} alt="logo" className="w-12 h-12 object-contain" />
+          <h1 className="text-2xl font-bold text-gray-800">EmployeeHub</h1>
         </div>
 
-        <div className="flex flex-col items-center justify-center">
-          <h1 className="text-lg font-bold">Welcome to EmployeeHub</h1>
-          <p className="text-gray-400">Sign up to create your secure admin.</p>
+        <div className="text-center mb-6">
+          <h2 className="text-3xl font-bold text-gray-800 mb-2">
+            Create Account
+          </h2>
+          <p className="text-gray-500 text-sm">
+            Sign up to get started with EmployeeHub.
+          </p>
         </div>
-        <form className="w-full flex flex-col gap-6">
-          <div className="flex flex-col items-start justify-center gap-2 ">
-            <label className="text-gray-500">Name</label>
+        {error && (
+          <p className="text-center text-red-500 text-sm mb-4">{error}</p>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label
+              htmlFor="register-name"
+              className="block text-sm font-medium text-gray-600 mb-2"
+            >
+              Name
+            </label>
             <input
-              type="email"
-              className="border border-gray-300 h-10 w-full px-3 py-2 rounded-lg placeholder:text-sm placeholder:font-bold"
+              id="register-name"
+              type="text"
               name="name"
+              autoComplete="name"
+              value={formData.name}
+              onChange={handleChange}
               placeholder="Full Name"
+              className={inputClass}
             />
           </div>
-          <div className="flex flex-col items-start justify-center gap-2 ">
-            <label className="text-gray-500">Email Address</label>
-            <input
-              type="email"
-              className="border border-gray-300 h-10 w-full px-3 py-2 rounded-lg placeholder:text-sm placeholder:font-bold"
-              name="email"
-              placeholder="info@example.com"
-            />
-          </div>
-          <div className="flex flex-col items-start justify-center gap-2 ">
-            <label className="text-gray-500">Password</label>
-            <input
-              type="password"
-              className="border border-gray-300 h-10 w-full px-3 py-2 rounded-lg placeholder:text-sm "
-              name="password"
-              placeholder="********"
-            />
-          </div>
-          <div className="flex justify-between items-center">
-            <div className="flex justify-center items-center gap-2">
-              <input type="checkbox" className="w-4 h-4 border rounded-lg" />
-              <label className="text-gray-500 text-sm">
-                I agree to{" "}
-                <span className="text-blue-600 text-sm">
-                  privacy policy & terms
-                </span>
-              </label>
-            </div>
-          </div>
-          <div className="w-full flex">
-            <button className="bg-blue-500 w-full px-3 py-2 rounded-lg transition-all duration-150 hover:bg-blue-600  text-white">
-              Sign up
-            </button>
-          </div>
-          <div className="w-full flex justify-center items-center">
-            <p className="text-sm text-gray-400">
-              Have any account?{" "}
-              <Link to="/login" className="text-blue-600">
-                {" "}
-                Sign In here
-              </Link>
-            </p>
-          </div>
-        </form>
 
-        <div className="flex w-full items-center justify-center gap-2">
-          <div className="w-full border-b border-gray-300"></div>
-          <p className="text-sm w-full text-gray-400">Or Continue With</p>
-          <div className="w-full border-b border-gray-300"></div>
-        </div>
-        <div className="flex justify-center items-center gap-2">
-          <Link to="">
-            <FaFacebookF className="text-xl bg-blue-200 text-blue-600 w-10 h-10 p-2 transition-all duration-150 hover:text-white hover:bg-blue-600 rounded-full" />
-          </Link>
-          <Link to="">
-            <PiXLogoBold className="text-xl bg-gray-200 text-black w-10 h-10 p-2 transition-all duration-150 hover:text-white hover:bg-black rounded-full" />
-          </Link>
-          <Link to="">
-            <FaGithub className="text-xl bg-gray-200 text-black w-10 h-10 p-2 transition-all duration-150 hover:text-white hover:bg-black rounded-full" />
-          </Link>
-        </div>
+          <div>
+            <label
+              htmlFor="register-email"
+              className="block text-sm font-medium text-gray-600 mb-2"
+            >
+              Email Address
+            </label>
+            <input
+              id="register-email"
+              type="email"
+              name="email"
+              autoComplete="email"
+              value={formData.email}
+              onChange={handleChange}
+              placeholder="info@example.com"
+              className={inputClass}
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="register-password"
+              className="block text-sm font-medium text-gray-600 mb-2"
+            >
+              Password
+            </label>
+            <input
+              id="register-password"
+              type="password"
+              name="password"
+              autoComplete="new-password"
+              value={formData.password}
+              onChange={handleChange}
+              placeholder="••••••••"
+              className={inputClass}
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="register-confirm"
+              className="block text-sm font-medium text-gray-600 mb-2"
+            >
+              Confirm Password
+            </label>
+            <input
+              id="register-confirm"
+              type="password"
+              name="confirmPassword"
+              autoComplete="new-password"
+              value={formData.confirmPassword}
+              onChange={handleChange}
+              placeholder="••••••••"
+              className={inputClass}
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full py-3 rounded-xl bg-linear-to-r cursor-pointer from-blue-500 to-indigo-600 text-white font-semibold hover:shadow-lg hover:scale-[1.02] transition-all duration-200 disabled:opacity-60 disabled:cursor-not-allowed disabled:hover:scale-100"
+          >
+            {loading ? "Creating Account..." : "Sign Up"}
+          </button>
+
+          <p className="text-center text-sm text-gray-500">
+            Already have an account?{" "}
+            <Link
+              to="/login"
+              className="text-blue-600 font-semibold hover:text-blue-700"
+            >
+              Sign In
+            </Link>
+          </p>
+        </form>
       </div>
     </div>
   );

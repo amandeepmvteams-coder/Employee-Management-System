@@ -1,7 +1,6 @@
 import axios from "axios";
-import React, { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { GoPlus } from "react-icons/go";
-import { Link } from "react-router-dom";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import { ModalContext } from "../context/modalContext";
 import { BsThreeDots } from "react-icons/bs";
@@ -9,18 +8,58 @@ import { FiPlus } from "react-icons/fi";
 import { toast } from "sonner";
 import { IoClose, IoSearchOutline } from "react-icons/io5";
 import { formatDistanceToNow } from "date-fns";
-import { MdDeleteOutline } from "react-icons/md";
 import { RiVerifiedBadgeFill } from "react-icons/ri";
+
+// Date-only values are stored as UTC midnight: format them in UTC so they
+// don't shift a day for users west of UTC. Returns "-" for missing/invalid.
+const formatDateOnly = (date, options) => {
+  if (!date) return "-";
+  const parsed = new Date(date);
+  if (Number.isNaN(parsed.getTime())) return "-";
+  return parsed.toLocaleDateString(options?.locale, {
+    ...options?.format,
+    timeZone: "UTC",
+  });
+};
+
+// YYYY-MM-DD slice of an ISO date string for <input type="date">
+const toDateInputValue = (date) =>
+  typeof date === "string" ? date.split("T")[0] : "";
+
+const errorMessage = (error, fallback = "Something went wrong") =>
+  error?.response?.data?.message || fallback;
+
+// Some comment endpoints populate fewer user fields (e.g. no role); keep the
+// fields we already had for the same comment so the UI doesn't lose them.
+const mergeComments = (prevComments = [], nextComments = []) => {
+  const prevById = new Map(prevComments.map((c) => [c._id, c]));
+  return nextComments.map((c) => {
+    const prevUser = prevById.get(c._id)?.user;
+    return prevUser && c.user && typeof c.user === "object"
+      ? { ...c, user: { ...prevUser, ...c.user } }
+      : c;
+  });
+};
+
+// Populated refs to deleted users come back as null: drop them from assignTo
+const normalizeTask = (task) => ({
+  ...task,
+  assignTo: Array.isArray(task?.assignTo) ? task.assignTo.filter(Boolean) : [],
+});
+
 const TaskManagement = () => {
   const {
     setOpenAddTaskForm,
-    setRefreshEmployee,
     refreshEmployee,
     dark,
     setEditingTask,
     loggedInUser,
   } = useContext(ModalContext);
   const token = localStorage.getItem("token");
+  const userId = loggedInUser?._id;
+  const userRole = loggedInUser?.role;
+  const isAdmin = userRole === "admin";
+  const [reloadKey, setReloadKey] = useState(0);
   const [isTaskBarOpen, setIsTaskBarOpen] = useState(false);
   const [tasks, setTasks] = useState([]);
   const [loggedInTasks, setLoggedInTasks] = useState([]);
@@ -28,7 +67,6 @@ const TaskManagement = () => {
   const [showAssignPopup, setShowAssignPopup] = useState(null);
   const [selectedTask, setSelectedTask] = useState(null);
   const [users, setUsers] = useState([]);
-  const [dueDate, setDueDate] = useState("");
   const [search, setSearch] = useState("");
   const [showMembers, setShowMembers] = useState(false);
   const [searchMember, setSearchMember] = useState("");
@@ -47,31 +85,65 @@ const TaskManagement = () => {
       user.email.toLowerCase().includes(searchMember.toLowerCase()),
   );
 
-  // Fetch Tasks Api Calls Function
-  const fetchTasks = async () => {
-    try {
-      if (loggedInUser.role === "admin") {
-        const response = await axios.get(
-          `${import.meta.env.VITE_BACKEND_URL}/api/v1/tasks/`,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-          },
-        );
-        setTasks(response.data);
-      }
-      return;
-    } catch (error) {
-      toast.error(error?.response?.data?.message);
-    }
+  // Fetch Tasks (admin: all tasks, employee: own tasks)
+  useEffect(() => {
+    if (!userId || !token) return;
+    let ignore = false;
+    const url =
+      userRole === "admin"
+        ? `${import.meta.env.VITE_BACKEND_URL}/api/v1/tasks/`
+        : `${import.meta.env.VITE_BACKEND_URL}/api/v1/tasks/my-tasks`;
+
+    axios
+      .get(url, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      })
+      .then((response) => {
+        if (ignore) return;
+        if (userRole === "admin") {
+          setTasks(
+            Array.isArray(response.data)
+              ? response.data.map(normalizeTask)
+              : [],
+          );
+        } else {
+          setLoggedInTasks((response.data?.tasks || []).map(normalizeTask));
+        }
+      })
+      .catch((error) => {
+        if (!ignore) toast.error(errorMessage(error, "Failed to load tasks"));
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [refreshEmployee, reloadKey, token, userId, userRole]);
+
+  // Re-run the tasks fetch effect
+  const reloadTasks = () => setReloadKey((prev) => prev + 1);
+
+  // Apply a partial update to a task everywhere it is held (admin list,
+  // employee list and the open sidebar). `patch` may be an object or a
+  // function receiving the current task.
+  const applyTaskUpdate = (taskId, patch) => {
+    const merge = (task) =>
+      task?._id === taskId
+        ? { ...task, ...(typeof patch === "function" ? patch(task) : patch) }
+        : task;
+    setTasks((prev) => prev.map(merge));
+    setLoggedInTasks((prev) => prev.map(merge));
+    setSelectedTask((prev) => (prev?._id === taskId ? merge(prev) : prev));
   };
 
-  // Calling Fetch Tasks Function
-  useEffect(() => {
-    fetchTasks();
-    loggedInUserTasks();
-  }, [refreshEmployee, token, loggedInUser]);
+  // Apply a comments array returned by the API
+  const applyCommentsUpdate = (taskId, comments) => {
+    if (!Array.isArray(comments)) return;
+    applyTaskUpdate(taskId, (task) => ({
+      comments: mergeComments(task.comments, comments),
+    }));
+  };
 
   //  Handle Edit Function
   const handleEdit = (user) => {
@@ -79,29 +151,28 @@ const TaskManagement = () => {
     setOpenAddTaskForm(true);
   };
 
-  // Fetch Users For Assigning Tasks
-  const fetchUsers = async () => {
-    try {
-      const response = await axios.get(
-        `${import.meta.env.VITE_BACKEND_URL}/api/v1/employee`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
-      );
-
-      setUsers(response.data.employees);
-    } catch (error) {
-      console.log(error);
-      toast.error(error?.response?.data?.message);
-    }
-  };
-
-  // Calling Fetch Users Function
+  // Fetch Users For Assigning Tasks (admin only)
   useEffect(() => {
-    fetchUsers();
-  }, [token, loggedInUser]);
+    if (!isAdmin || !token) return;
+    let ignore = false;
+    axios
+      .get(`${import.meta.env.VITE_BACKEND_URL}/api/v1/employee`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      })
+      .then((response) => {
+        if (!ignore) setUsers(response.data?.employees || []);
+      })
+      .catch((error) => {
+        if (ignore) return;
+        console.log(error);
+        toast.error(errorMessage(error, "Failed to load employees"));
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [token, isAdmin]);
 
   // Handle User Selection
   const handleUserSelection = (userId) => {
@@ -163,19 +234,7 @@ const TaskManagement = () => {
 
     const newStatus = destination.droppableId;
 
-    if (loggedInUser.role === "admin") {
-      setTasks((prev) =>
-        prev.map((task) =>
-          task._id === draggableId ? { ...task, status: newStatus } : task,
-        ),
-      );
-    } else {
-      setLoggedInTasks((prev) =>
-        prev.map((task) =>
-          task._id === draggableId ? { ...task, status: newStatus } : task,
-        ),
-      );
-    }
+    applyTaskUpdate(draggableId, { status: newStatus });
 
     try {
       await axios.patch(
@@ -188,13 +247,8 @@ const TaskManagement = () => {
         },
       );
     } catch (error) {
-      toast.error(error?.response?.data?.message);
-
-      if (loggedInUser.role === "admin") {
-        fetchTasks();
-      } else {
-        loggedInUserTasks();
-      }
+      toast.error(errorMessage(error, "Failed to update status"));
+      reloadTasks();
     }
   };
 
@@ -219,10 +273,14 @@ const TaskManagement = () => {
         setTasks((prevTasks) =>
           prevTasks.filter((task) => task._id !== taskId),
         );
+        setLoggedInTasks((prevTasks) =>
+          prevTasks.filter((task) => task._id !== taskId),
+        );
+        if (selectedTask?._id === taskId) closeSidebar();
       }
     } catch (error) {
       console.error("Error deleting task:", error);
-      toast.error(error?.response?.data?.message);
+      toast.error(errorMessage(error, "Failed to delete task"));
     }
   };
 
@@ -284,7 +342,7 @@ const TaskManagement = () => {
   // Handle Assign Tasks To User Function
   const handleAssignTasksToUsers = async (task) => {
     try {
-      await axios.post(
+      const response = await axios.post(
         `${import.meta.env.VITE_BACKEND_URL}/api/v1/tasks/${task._id}/assign`,
         {
           assignTo: selectedUsers,
@@ -296,28 +354,32 @@ const TaskManagement = () => {
         },
       );
 
-      const updatedMembers = users.filter((user) =>
-        selectedUsers.includes(user._id),
-      );
+      // Prefer the server's assignTo, enriched with the fuller user objects
+      // (profilePhoto) we already have from the employee list.
+      const serverAssignTo = response.data?.data?.assignTo;
+      const updatedMembers = Array.isArray(serverAssignTo)
+        ? serverAssignTo
+            .filter(Boolean)
+            .map(
+              (member) =>
+                users.find((user) => user._id === member._id) || member,
+            )
+        : users.filter((user) => selectedUsers.includes(user._id));
 
-      setSelectedTask((prev) => ({
-        ...prev,
-        assignTo: updatedMembers,
-      }));
+      applyTaskUpdate(task._id, { assignTo: updatedMembers });
 
-      fetchTasks();
-      loggedInUserTasks();
       setShowAssignPopup(null);
       setShowMembers(false);
       setSelectedUsers([]);
     } catch (error) {
       console.error(error);
-      toast.error(error?.response?.data?.message);
+      toast.error(errorMessage(error, "Failed to assign users"));
     }
   };
 
   //Handle  Edit Due Date Function
   const handleEditdueDate = async (taskId, newDueDate) => {
+    if (!newDueDate) return;
     try {
       const response = await axios.patch(
         `${import.meta.env.VITE_BACKEND_URL}/api/v1/tasks/${taskId}/due-date`,
@@ -332,15 +394,13 @@ const TaskManagement = () => {
       );
 
       if (response.status === 200) {
-        setTasks((prevTasks) =>
-          prevTasks.map((task) =>
-            task._id === taskId ? { ...task, dueDate: newDueDate } : task,
-          ),
-        );
+        applyTaskUpdate(taskId, {
+          dueDate: response.data?.data?.dueDate ?? newDueDate,
+        });
       }
     } catch (error) {
       console.error("Error updating due date:", error);
-      toast.error(error?.response?.data?.message);
+      toast.error(errorMessage(error, "Failed to update due date"));
     }
   };
 
@@ -365,9 +425,9 @@ const TaskManagement = () => {
         },
       );
 
-      setRefreshEmployee((prev) => !prev);
+      applyTaskUpdate(taskId, { priority });
     } catch (error) {
-      toast.error(error?.response?.data?.message);
+      toast.error(errorMessage(error, "Failed to update priority"));
     }
   };
 
@@ -386,9 +446,9 @@ const TaskManagement = () => {
         },
       );
 
-      setRefreshEmployee((prev) => !prev);
+      applyTaskUpdate(taskId, { status });
     } catch (error) {
-      toast.error(error?.response?.data?.message);
+      toast.error(errorMessage(error, "Failed to update status"));
     }
   };
   // All Tasks Filtering
@@ -401,28 +461,18 @@ const TaskManagement = () => {
     task?.title?.toLowerCase()?.includes(search?.toLowerCase()),
   );
 
-  // Fetch Logged In User Tasks  Api Call
-  const loggedInUserTasks = async () => {
-    try {
-      if (loggedInUser.role === "employee") {
-        const response = await axios.get(
-          `${import.meta.env.VITE_BACKEND_URL}/api/v1/tasks/my-tasks`,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-          },
-        );
-        setLoggedInTasks(response.data.tasks);
-      }
-      return;
-    } catch (error) {
-      toast.error(error?.response?.data?.message);
-    }
+  // Opening Task Detail Bar
+  // Reset all per-task sidebar UI state (comment input / edit, menus)
+  const resetSidebarState = () => {
+    setShowMembers(false);
+    setSearchMember("");
+    setOpenDeleteCommentMenu(null);
+    setEditingCommentId(null);
+    setComment("");
   };
 
-  // Opening Task Detail Bar
   const handleTaskSidebar = (task) => {
+    if (selectedTask?._id !== task._id) resetSidebarState();
     setSelectedTask(task);
     setIsTaskBarOpen(true);
   };
@@ -430,23 +480,16 @@ const TaskManagement = () => {
   // Closing Task Detail Bar
   const closeSidebar = () => {
     setIsTaskBarOpen(false);
-    setShowMembers(false);
-    setOpenDeleteCommentMenu(null);
-
-    setComment("");
+    resetSidebarState();
     setSelectedTask(null);
   };
 
-  // Date Formatter Function
-  const formatDate = (date) => {
-    return date
-      ? new Date(date).toLocaleDateString("en-IN", {
-          day: "2-digit",
-          month: "short",
-          year: "numeric",
-        })
-      : "-";
-  };
+  // Date Formatter Function (date-only, UTC)
+  const formatDate = (date) =>
+    formatDateOnly(date, {
+      locale: "en-IN",
+      format: { day: "2-digit", month: "short", year: "numeric" },
+    });
 
   // Comments Adding Function
   const handleAddComment = async (taskId) => {
@@ -461,18 +504,13 @@ const TaskManagement = () => {
         },
       );
 
-      setSelectedTask((prev) => ({
-        ...prev,
-        comments: response.data.comments,
-      }));
-      fetchTasks();
-      loggedInUserTasks();
+      applyCommentsUpdate(taskId, response.data?.comments);
       setComment("");
       setEditingCommentId(null);
 
       toast.success(response.data.message);
     } catch (error) {
-      toast.error(error?.response?.data?.message || "Something went wrong");
+      toast.error(errorMessage(error));
     }
   };
 
@@ -488,22 +526,15 @@ const TaskManagement = () => {
         },
       );
 
-      setSelectedTask((prev) => ({
-        ...prev,
-        comments: response.data.comments,
-      }));
-
-      setTasks((prev) =>
-        prev.map((task) =>
-          task._id === taskId
-            ? { ...task, comments: response.data.comments }
-            : task,
-        ),
-      );
+      applyCommentsUpdate(taskId, response.data?.comments);
+      if (editingCommentId === commentId) {
+        setEditingCommentId(null);
+        setComment("");
+      }
 
       toast.success(response.data.message);
     } catch (error) {
-      toast.error(error?.response?.data?.message || "Something went wrong");
+      toast.error(errorMessage(error));
     }
   };
 
@@ -522,17 +553,14 @@ const TaskManagement = () => {
         },
       );
 
-      setSelectedTask((prev) => ({
-        ...prev,
-        comments: response.data.comments,
-      }));
+      applyCommentsUpdate(taskId, response.data?.comments);
 
       setEditingCommentId(null);
       setComment("");
 
       toast.success(response.data.message);
     } catch (error) {
-      toast.error(error?.response?.data?.message);
+      toast.error(errorMessage(error));
     }
   };
 
@@ -552,7 +580,7 @@ const TaskManagement = () => {
               Task Management
             </h1>
           </div>
-          {loggedInUser?.role === "admin" ? (
+          {isAdmin ? (
             <button
               onClick={handleOpenAddTaskForm}
               className="flex justify-center cursor-pointer items-center bg-blue-500 text-white px-4 py-2 rounded-lg gap-2 hover:bg-blue-600 w-full md:w-auto"
@@ -601,7 +629,7 @@ const TaskManagement = () => {
 
         {/* Drag And Drop   */}
 
-        {loggedInUser && loggedInUser?.role === "admin" ? (
+        {isAdmin ? (
           <DragDropContext onDragEnd={handleDragEnd}>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
               {columns.map((column) => {
@@ -739,9 +767,7 @@ const TaskManagement = () => {
                                       </h2>
 
                                       <p className="text-xs font-semibold">
-                                        {new Date(
-                                          task.startDate,
-                                        ).toLocaleDateString()}
+                                        {formatDateOnly(task.startDate)}
                                       </p>
                                     </div>
                                     <div>
@@ -751,9 +777,12 @@ const TaskManagement = () => {
                                       <input
                                         type="date"
                                         className="text-xs w-auto cursor-pointer font-semibold"
-                                        value={
-                                          task.dueDate?.split("T")[0] || ""
+                                        value={toDateInputValue(task.dueDate)}
+                                        min={
+                                          toDateInputValue(task.startDate) ||
+                                          undefined
                                         }
+                                        onClick={(e) => e.stopPropagation()}
                                         onChange={(e) => {
                                           e.stopPropagation();
                                           handleEditdueDate(
@@ -992,9 +1021,7 @@ const TaskManagement = () => {
                                       </h2>
 
                                       <p className="text-xs font-semibold">
-                                        {new Date(
-                                          task.startDate,
-                                        ).toLocaleDateString()}
+                                        {formatDateOnly(task.startDate)}
                                       </p>
                                     </div>
                                     <div className="flex flex-col gap-1">
@@ -1003,9 +1030,7 @@ const TaskManagement = () => {
                                       </h2>
 
                                       <p className="text-xs font-semibold">
-                                        {new Date(
-                                          task.dueDate,
-                                        ).toLocaleDateString()}
+                                        {formatDateOnly(task.dueDate)}
                                       </p>
                                     </div>
                                   </div>
@@ -1136,8 +1161,11 @@ const TaskManagement = () => {
 
             {/* Dropdown Button */}
             <button
+              type="button"
+              disabled={!isAdmin}
               onClick={(e) => {
                 e.stopPropagation();
+                if (!isAdmin) return;
 
                 if (!showMembers) {
                   setSelectedUsers(
@@ -1147,7 +1175,11 @@ const TaskManagement = () => {
 
                 setShowMembers(!showMembers);
               }}
-              className="w-full flex justify-between cursor-pointer items-center border border-gray-300 rounded-xl px-4 py-3 hover:border-blue-500 transition"
+              className={`w-full flex justify-between items-center border border-gray-300 rounded-xl px-4 py-3 transition ${
+                isAdmin
+                  ? "cursor-pointer hover:border-blue-500"
+                  : "cursor-default"
+              }`}
             >
               <div className="flex items-center gap-3">
                 <div className="flex -space-x-3">
@@ -1175,21 +1207,23 @@ const TaskManagement = () => {
                 </span>
               </div>
 
-              <svg
-                className={`w-5 h-5 transition ${
-                  showMembers ? "rotate-180" : ""
-                }`}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                viewBox="0 0 24 24"
-              >
-                <path d="M19 9l-7 7-7-7" />
-              </svg>
+              {isAdmin && (
+                <svg
+                  className={`w-5 h-5 transition ${
+                    showMembers ? "rotate-180" : ""
+                  }`}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  viewBox="0 0 24 24"
+                >
+                  <path d="M19 9l-7 7-7-7" />
+                </svg>
+              )}
             </button>
 
             {/* Dropdown */}
-            {showMembers && (
+            {isAdmin && showMembers && (
               <div
                 onClick={(e) => e.stopPropagation()}
                 className="absolute z-50 mt-2 w-full bg-white border-gray-300 rounded-xl shadow-xl border"
@@ -1266,10 +1300,10 @@ const TaskManagement = () => {
                     {/* Avatar */}
                     <img
                       src={
-                        comment.user.profilePhoto ||
-                        `https://ui-avatars.com/api/?name=${comment.user.name}`
+                        comment.user?.profilePhoto ||
+                        `https://ui-avatars.com/api/?name=${comment.user?.name || "Deleted user"}`
                       }
-                      alt={comment.user.name}
+                      alt={comment.user?.name || "Deleted user"}
                       className="w-10 h-10 rounded-full object-cover "
                     />
 
@@ -1280,23 +1314,35 @@ const TaskManagement = () => {
                         <div className="flex flex-col justify-start items-start">
                           <div className="flex justify-center items-center gap-4">
                             <h4 className="font-semibold text-gray-800">
-                              {comment.user.name}
+                              {comment.user?.name || "Deleted user"}
                             </h4>
-                            {comment.user.role === "admin" && (
+                            {comment.user?.role === "admin" && (
                               <RiVerifiedBadgeFill className="text-blue-600 text-lg " />
                             )}
                           </div>
                           <div className="flex justify-center items-center gap-4">
                             <p className="text-xs text-gray-400">
-                              {formatDistanceToNow(
-                                new Date(comment.createdAt),
-                                {
-                                  addSuffix: true,
-                                },
-                              )}
+                              {comment.createdAt
+                                ? formatDistanceToNow(
+                                    new Date(comment.createdAt),
+                                    {
+                                      addSuffix: true,
+                                    },
+                                  )
+                                : ""}
                             </p>
                             {comment.isEdited ? (
-                              <span className="px-2 py-1 bg-gray-200 text-gray-500 rounded text-xs">
+                              <span
+                                title={
+                                  comment.editedAt
+                                    ? `Edited ${formatDistanceToNow(
+                                        new Date(comment.editedAt),
+                                        { addSuffix: true },
+                                      )}`
+                                    : undefined
+                                }
+                                className="px-2 py-1 bg-gray-200 text-gray-500 rounded text-xs"
+                              >
                                 Edited
                               </span>
                             ) : (
@@ -1304,8 +1350,15 @@ const TaskManagement = () => {
                             )}
                           </div>
                         </div>
-                        <div className="relative">
-                          {loggedInUser?._id === comment.user._id && (
+                        <div
+                          className="relative"
+                          ref={
+                            openDeleteCommentMenu === comment._id
+                              ? deleteMenuRef
+                              : null
+                          }
+                        >
+                          {userId && userId === comment.user?._id && (
                             <button
                               onClick={() =>
                                 toggleDeleteCommentMenu(comment._id)

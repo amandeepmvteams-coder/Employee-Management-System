@@ -1,34 +1,54 @@
 import axios from "axios";
-import React, { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ModalContext } from "../context/modalContext";
 import { toast } from "sonner";
+// Date-only fields (dateOfBirth, joiningDate) are stored at UTC midnight.
+const formatDateOnly = (value) => {
+  if (!value) return "-";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "-";
+  return d.toLocaleDateString("en-GB", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+};
+
 const Profile = () => {
   const [user, setUser] = useState({});
   const { id } = useParams();
   const token = localStorage.getItem("token");
   const { dark } = useContext(ModalContext);
-  const fetchUserDetails = async () => {
-    try {
-      const response = await axios.get(
-        `${import.meta.env.VITE_BACKEND_URL}/api/v1/employee/${id}`,
-        {
-          headers: {
-            authorization: `Bearer ${token}`,
-          },
-        },
-      );
-
-      setUser(response.data);
-    } catch (error) {
-      console.log(error.message);
-      toast.error(error?.response?.data?.message);
-    }
-  };
-
   useEffect(() => {
+    if (!id) return;
+    let ignore = false;
+
+    const fetchUserDetails = async () => {
+      try {
+        const response = await axios.get(
+          `${import.meta.env.VITE_BACKEND_URL}/api/v1/employee/${id}`,
+          {
+            headers: {
+              authorization: `Bearer ${token}`,
+            },
+          },
+        );
+        if (ignore) return;
+        setUser(response.data || {});
+      } catch (error) {
+        if (ignore) return;
+        console.log(error?.message);
+        toast.error(error?.response?.data?.message || "Failed to load profile");
+      }
+    };
+
     fetchUserDetails();
-  }, [id]);
+    return () => {
+      ignore = true;
+    };
+  }, [id, token]);
 
   return (
     <div
@@ -129,13 +149,7 @@ const Profile = () => {
                   Date of Birth
                 </span>
                 <p className="text-sm font-semibold">
-                  {user.dateOfBirth
-                    ? new Date(user.dateOfBirth).toLocaleDateString("en-GB", {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                      })
-                    : "-"}
+                  {formatDateOnly(user.dateOfBirth)}
                 </p>
               </div>
 
@@ -144,13 +158,7 @@ const Profile = () => {
                   Joined Date
                 </span>
                 <p className="text-sm font-semibold">
-                  {user.joiningDate
-                    ? new Date(user.joiningDate).toLocaleDateString("en-GB", {
-                        month: "short",
-                        day: "numeric",
-                        year: "numeric",
-                      })
-                    : "-"}
+                  {formatDateOnly(user.joiningDate)}
                 </p>
               </div>
             </div>

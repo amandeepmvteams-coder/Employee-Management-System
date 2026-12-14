@@ -1,37 +1,72 @@
 const express = require("express");
+const path = require("path");
 const multer = require("multer");
 const cloudinary = require("cloudinary").v2;
 const streamifier = require("streamifier");
-require("dotenv").config();
+const { protect } = require("../middlewares/authMiddleware");
 
 const router = express.Router();
 
-// Cloudinary Configuration
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
   api_key: process.env.CLOUDINARY_API_KEY,
   api_secret: process.env.CLOUDINARY_API_SECRET,
 });
 
-// Multer Configuration
-const storage = multer.memoryStorage();
+const ALLOWED_EXTENSIONS = [".jpg", ".jpeg", ".png", ".gif", ".webp"];
+const ALLOWED_MIME_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+];
 
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: {
     fileSize: 10 * 1024 * 1024,
+    files: 1,
   },
   fileFilter: (req, file, cb) => {
-    if (file.mimetype.startsWith("image/")) {
-      cb(null, true);
-    } else {
-      cb(new Error("Only image files are allowed"), false);
+    const ext = path.extname(file.originalname || "").toLowerCase();
+    if (
+      ALLOWED_EXTENSIONS.includes(ext) &&
+      ALLOWED_MIME_TYPES.includes(file.mimetype)
+    ) {
+      return cb(null, true);
     }
+    const err = new Error(
+      "Only image files (jpg, jpeg, png, gif, webp) are allowed",
+    );
+    err.status = 400;
+    cb(err);
   },
 });
 
-// Upload Route
-router.post("/", upload.single("image"), async (req, res) => {
+const uploadSingleImage = (req, res, next) => {
+  upload.single("image")(req, res, (err) => {
+    if (err) {
+      const status =
+        err instanceof multer.MulterError || err.status === 400 ? 400 : 500;
+      return res.status(status).json({
+        success: false,
+        message: status === 400 ? err.message : "Server Error",
+      });
+    }
+    next();
+  });
+};
+
+const streamUpload = (buffer) =>
+  new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      { folder: "employee-management", resource_type: "image" },
+      (error, result) => (error ? reject(error) : resolve(result)),
+    );
+    streamifier.createReadStream(buffer).pipe(stream);
+  });
+
+router.post("/", protect, uploadSingleImage, async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({
@@ -39,23 +74,6 @@ router.post("/", upload.single("image"), async (req, res) => {
         message: "No file uploaded",
       });
     }
-
-    const streamUpload = (buffer) => {
-      return new Promise((resolve, reject) => {
-        const stream = cloudinary.uploader.upload_stream({
-            folder: "employee-management",
-          },
-          (error, result) => {
-            if (error) {
-              return reject(error);
-            }
-            resolve(result);
-          },
-        );
-
-        streamifier.createReadStream(buffer).pipe(stream);
-      });
-    };
 
     const result = await streamUpload(req.file.buffer);
 
@@ -67,11 +85,9 @@ router.post("/", upload.single("image"), async (req, res) => {
     });
   } catch (error) {
     console.error("Upload Error:", error);
-
     res.status(500).json({
       success: false,
       message: "Server Error",
-      error: error.message,
     });
   }
 });

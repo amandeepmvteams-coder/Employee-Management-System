@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import axios from "axios";
 import { toast } from "sonner";
 import { FiClock, FiLogIn, FiLogOut, FiCalendar } from "react-icons/fi";
@@ -12,31 +12,41 @@ const EmployeeAttendance = () => {
   const [attendance, setAttendance] = useState(null);
   const [loading, setLoading] = useState(true);
   const [buttonLoading, setButtonLoading] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
-  const fetchTodayAttendance = async () => {
-    try {
-      setLoading(true);
-
-      const res = await axios.get(
-        `${import.meta.env.VITE_BACKEND_URL}/api/v1/attendance/today`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
-      );
-
-      setAttendance(res.data.attendance);
-    } catch (error) {
-      toast.error(error?.response?.data?.message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const refreshToday = () => setReloadKey((prev) => prev + 1);
 
   useEffect(() => {
+    let ignore = false;
+
+    const fetchTodayAttendance = async () => {
+      try {
+        const res = await axios.get(
+          `${import.meta.env.VITE_BACKEND_URL}/api/v1/attendance/today`,
+          {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          },
+        );
+        if (ignore) return;
+        setAttendance(res.data?.attendance || null);
+      } catch (error) {
+        if (ignore) return;
+        toast.error(
+          error?.response?.data?.message ||
+            "Failed to fetch today's attendance",
+        );
+      } finally {
+        if (!ignore) setLoading(false);
+      }
+    };
+
     fetchTodayAttendance();
-  }, []);
+    return () => {
+      ignore = true;
+    };
+  }, [token, reloadKey]);
 
   const handleCheckIn = async () => {
     try {
@@ -52,11 +62,11 @@ const EmployeeAttendance = () => {
         },
       );
 
-      toast.success(res.data.message);
+      toast.success(res.data?.message || "Checked in");
 
-      fetchTodayAttendance();
+      refreshToday();
     } catch (error) {
-      toast.error(error?.response?.data?.message);
+      toast.error(error?.response?.data?.message || "Check-in failed");
     } finally {
       setButtonLoading(false);
     }
@@ -76,11 +86,11 @@ const EmployeeAttendance = () => {
         },
       );
 
-      toast.success(res.data.message);
+      toast.success(res.data?.message || "Checked out");
 
-      fetchTodayAttendance();
+      refreshToday();
     } catch (error) {
-      toast.error(error?.response?.data?.message);
+      toast.error(error?.response?.data?.message || "Check-out failed");
     } finally {
       setButtonLoading(false);
     }
@@ -123,10 +133,12 @@ const EmployeeAttendance = () => {
           },
         },
       );
-      toast.success(response?.data?.message);
-      fetchTodayAttendance();
+      toast.success(response?.data?.message || "Attendance resumed");
+      refreshToday();
     } catch (error) {
-      toast.error(error?.response?.data?.message);
+      toast.error(
+        error?.response?.data?.message || "Failed to resume attendance",
+      );
     }
   };
 
@@ -152,10 +164,8 @@ const EmployeeAttendance = () => {
               <h2 className="text-2xl text-center font-bold ">
                 Today's Attendance
               </h2>
-              {attendance?.checkIn !== null &&
-                attendance?.checkOut !== null &&
-                attendance?.checkOut !== "" &&
-                attendance?.checkOut !== "" &&
+              {Boolean(attendance?.checkIn) &&
+                Boolean(attendance?.checkOut) &&
                 attendance?.workDuration <= 510 && (
                   <button
                     className="bg-red-500 text-white px-3 py-1.5 text-sm rounded cursor-pointer transition-all duration-300 hover:bg-red-700"
@@ -216,7 +226,17 @@ const EmployeeAttendance = () => {
                     <FiLogIn size={22} />
                     Check In
                   </button>
-                ) : attendance && !attendance.checkOut ? (
+                ) : !attendance.checkIn ? (
+                  <div className="text-center">
+                    <IoCheckmarkCircle
+                      className="text-blue-600 mx-auto"
+                      size={70}
+                    />
+                    <h3 className="mt-4 font-bold text-xl">
+                      Marked as {attendance.status}
+                    </h3>
+                  </div>
+                ) : !attendance.checkOut ? (
                   <button
                     disabled={buttonLoading}
                     onClick={handleCheckOut}

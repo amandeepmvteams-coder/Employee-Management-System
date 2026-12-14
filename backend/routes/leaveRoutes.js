@@ -1,34 +1,27 @@
 const express = require("express");
 const router = express.Router();
 const leaveController = require("../controllers/leaveConroller");
-const authMiddleware = require("../middlewares/authMiddleware");
+const { protect, admin } = require("../middlewares/authMiddleware");
 
-router.post(
-  "/add-leave",
-
-  leaveController.addLeave,
-);
+// Employees may act only on their own leaves; admins on anyone (enforced in controller).
+router.post("/add-leave", protect, leaveController.addLeave);
 router.get(
-  "/stats",
-  authMiddleware.protect,
-  authMiddleware.admin,
-  leaveController.getLeaveDashboardStats,
+  "/:employeeId/leaves",
+  protect,
+  leaveController.fetchLeavesByEmployeeId,
 );
-router.get("/:employeeId/leaves", leaveController.fetchLeavesByEmployeeId);
+
+router.get("/stats", protect, admin, leaveController.getLeaveDashboardStats);
 router.put(
   "/:leaveId/status",
-  authMiddleware.protect,
-  authMiddleware.admin,
+  protect,
+  admin,
   leaveController.updateLeaveStatus,
 );
-router.route("/").get(leaveController.fetchLeaves);
+router.route("/").get(protect, admin, leaveController.fetchLeaves);
 router
   .route("/:leaveId")
-  .put(
-    authMiddleware.protect,
-    authMiddleware.admin,
-    leaveController.updateLeave,
-  )
-  .delete(leaveController.deleteLeave);
+  .put(protect, admin, leaveController.updateLeave)
+  .delete(protect, admin, leaveController.deleteLeave);
 
 module.exports = router;

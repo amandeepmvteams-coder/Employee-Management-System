@@ -1,8 +1,8 @@
-import React, { useContext } from "react";
+import { useContext } from "react";
 import { CiSearch } from "react-icons/ci";
 import { ModalContext } from "../context/modalContext";
 
-const Searchbar = () => {
+const Searchbar = ({ value, onChange, placeholder = "Search anything..." }) => {
   const { dark } = useContext(ModalContext);
 
   return (
@@ -23,7 +23,9 @@ const Searchbar = () => {
 
         <input
           type="text"
-          placeholder="Search anything..."
+          value={value ?? ""}
+          onChange={(e) => onChange?.(e.target.value)}
+          placeholder={placeholder}
           className={`w-full bg-transparent outline-none text-sm md:text-base
             ${
               dark

@@ -1,4 +1,8 @@
 const mongoose = require("mongoose");
+
+const LEAVE_TYPES = ["Sick", "Casual", "Paid", "Unpaid", "HalfDay", "Other"];
+const LEAVE_STATUSES = ["Pending", "Approved", "Rejected"];
+
 const leaveSchema = new mongoose.Schema(
   {
     employee: {
@@ -8,8 +12,7 @@ const leaveSchema = new mongoose.Schema(
     },
     leaveType: {
       type: String,
-      enum: ["Sick", "Casual", "Paid", "Unpaid", "HalfDay", "Other"],
-      default: undefined,
+      enum: LEAVE_TYPES,
       required: true,
     },
     startDate: Date,
@@ -19,37 +22,50 @@ const leaveSchema = new mongoose.Schema(
     endTime: String,
     reason: {
       type: String,
-      default: " ",
+      default: "",
+    },
+    // Number of leave days excluding weekly offs (0.5 for HalfDay)
+    totalDays: {
+      type: Number,
+      min: 0,
     },
     status: {
       type: String,
-      enum: ["Pending", "Approved", "Rejected"],
+      enum: LEAVE_STATUSES,
       default: "Pending",
     },
     approvedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
+      default: null,
     },
-    approvedAt: Date,
+    approvedAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     timestamps: true,
   },
 );
 
+// Mongoose 9: no `next` in hooks — throw to fail validation.
 leaveSchema.pre("validate", function () {
   if (this.leaveType === "HalfDay") {
     if (!this.startDate || !this.startTime || !this.endTime) {
-      return next(
-        new Error("Half Day leave requires date, start time and end time"),
-      );
+      throw new Error("Half Day leave requires date, start time and end time");
     }
-  } else {
+  } else if (this.leaveType) {
     if (!this.startDate || !this.endDate) {
-      return next(new Error("Leave requires start date and end date"));
+      throw new Error("Leave requires start date and end date");
+    }
+    if (this.endDate < this.startDate) {
+      throw new Error("End date cannot be before start date");
     }
   }
 });
 
 const Leave = mongoose.model("Leave", leaveSchema);
+Leave.LEAVE_TYPES = LEAVE_TYPES;
+Leave.LEAVE_STATUSES = LEAVE_STATUSES;
 module.exports = Leave;

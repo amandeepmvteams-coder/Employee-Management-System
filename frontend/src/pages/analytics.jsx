@@ -1,5 +1,5 @@
-import React, { useContext, useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useContext, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { ModalContext } from "../context/modalContext";
 import {
   Cell,
@@ -23,39 +23,47 @@ const Analytics = () => {
   const handleNavigation = () => {
     Navigate("/taskManagement");
   };
-  const fetchEmployeeCountByDepartment = async () => {
-    try {
-      const response = await axios.get(
-        `${import.meta.env.VITE_BACKEND_URL}/api/v1/employee/department-stats`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
-      );
-      setDepartmentStats(response.data?.departmentStats);
-    } catch (error) {
-      toast.error(error?.response?.data?.message);
-    }
-  };
-  const fetchEmployeeCount = async () => {
-    try {
-      const response = await axios.get(
-        `${import.meta.env.VITE_BACKEND_URL}/api/v1/employee/employee-count`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
-      );
-      setTotalEmployees(response.data);
-    } catch (error) {
-      toast.error(error?.response?.data?.message);
-    }
-  };
   useEffect(() => {
+    let ignore = false;
+    const headers = { Authorization: `Bearer ${token}` };
+
+    const fetchEmployeeCountByDepartment = async () => {
+      try {
+        const response = await axios.get(
+          `${import.meta.env.VITE_BACKEND_URL}/api/v1/employee/department-stats`,
+          { headers },
+        );
+        if (ignore) return;
+        setDepartmentStats(response.data?.departmentStats || []);
+      } catch (error) {
+        if (ignore) return;
+        toast.error(
+          error?.response?.data?.message || "Failed to load department stats",
+        );
+      }
+    };
+
+    const fetchEmployeeCount = async () => {
+      try {
+        const response = await axios.get(
+          `${import.meta.env.VITE_BACKEND_URL}/api/v1/employee/employee-count`,
+          { headers },
+        );
+        if (ignore) return;
+        setTotalEmployees(Number(response.data) || 0);
+      } catch (error) {
+        if (ignore) return;
+        toast.error(
+          error?.response?.data?.message || "Failed to load employee count",
+        );
+      }
+    };
+
     fetchEmployeeCountByDepartment();
     fetchEmployeeCount();
+    return () => {
+      ignore = true;
+    };
   }, [token]);
   return (
     <div className="w-full min-h-screen flex justify-center items-start px-4 sm:px-6 md:px-10 lg:px-20 xl:px-30 py-6 md:py-10">

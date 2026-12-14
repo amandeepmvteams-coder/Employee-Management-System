@@ -1,50 +1,95 @@
-import React, { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { GoPlus } from "react-icons/go";
-import { Link } from "react-router-dom";
 import { ModalContext } from "../context/modalContext";
 import { BsThreeDots } from "react-icons/bs";
 import axios from "axios";
 import { toast } from "sonner";
 import { MdArrowBackIos, MdArrowForwardIos } from "react-icons/md";
 
+// Leave dates are stored as IST start-of-day instants.
+const formatLeaveDate = (value) => {
+  if (!value) return "-";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "-";
+  return d.toLocaleDateString("en-GB", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "Asia/Kolkata",
+  });
+};
+
+const getLeaveDays = (leave) => leave?.leaveDays ?? leave?.totalDays ?? "-";
+
+const PAGE_LIMIT = 6;
+
 const Leave = () => {
   const {
     refreshEmployee,
     setRefreshEmployee,
-    openAddLeaveForm,
     setOpenAddLeaveForm,
-    editLeave,
     setEditLeave,
     loggedInUser,
   } = useContext(ModalContext);
   const menuRef = useRef(null);
-  const [openMenuId, setOpenMenuId] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [particularLeaves, setParticularLeaves] = useState([]);
   const [stats, setStats] = useState({});
+  const [reloadKey, setReloadKey] = useState(0);
 
   const { dark } = useContext(ModalContext);
   const [leaves, setLeaves] = useState([]);
-  let token = localStorage.getItem("token");
+  const token = localStorage.getItem("token");
+  const userId = loggedInUser?._id;
+  const role = loggedInUser?.role;
+  const isAdmin = role === "admin";
 
-  // Function For Fetching Particular LoggedInUser Leaves
-  const fetchLoggedInUserLeaves = async () => {
-    try {
-      if (loggedInUser.role === "admin") return;
-      const response = await axios.get(
-        `${import.meta.env.VITE_BACKEND_URL}/api/v1/leave/${loggedInUser._id}/leaves?page=${page}&limit=6`,
-      );
-      setParticularLeaves(response.data.leave);
-      setTotalPages(response.data.pagination.totalPages);
-    } catch (error) {
-      toast.error(error?.response?.data?.message);
-    }
-  };
-  // Function for Fetching Stats of Leaves
-  const fetchStats = async () => {
-    try {
-      if (loggedInUser.role === "admin") {
+  // Leaves list: admins see all (GET /leave), employees only their own.
+  useEffect(() => {
+    if (!userId) return;
+    let ignore = false;
+    const headers = { Authorization: `Bearer ${token}` };
+
+    const fetchLeaves = async () => {
+      try {
+        if (role === "admin") {
+          const response = await axios.get(
+            `${import.meta.env.VITE_BACKEND_URL}/api/v1/leave?page=${page}&limit=${PAGE_LIMIT}`,
+            { headers },
+          );
+          if (ignore) return;
+          setLeaves(response.data.leaves || []);
+          setTotalPages(response.data.pagination?.totalPages ?? 0);
+        } else {
+          const response = await axios.get(
+            `${import.meta.env.VITE_BACKEND_URL}/api/v1/leave/${userId}/leaves?page=${page}&limit=${PAGE_LIMIT}`,
+            { headers },
+          );
+          if (ignore) return;
+          setParticularLeaves(response.data.leave || []);
+          setTotalPages(response.data.pagination?.totalPages ?? 0);
+        }
+      } catch (error) {
+        if (ignore) return;
+        toast.error(error?.response?.data?.message || "Failed to fetch leaves");
+      }
+    };
+
+    fetchLeaves();
+    return () => {
+      ignore = true;
+    };
+  }, [userId, role, page, refreshEmployee, reloadKey, token]);
+
+  // Stats (admin only)
+  useEffect(() => {
+    if (role !== "admin") return;
+    let ignore = false;
+
+    const fetchStats = async () => {
+      try {
         const response = await axios.get(
           `${import.meta.env.VITE_BACKEND_URL}/api/v1/leave/stats`,
           {
@@ -53,35 +98,27 @@ const Leave = () => {
             },
           },
         );
-        setStats(response.data.stats);
-      }
-      return;
-    } catch (error) {
-      toast.error(error?.response?.data?.message);
-    }
-  };
-
-  //  Function for Fetching Leaves
-  const fetchLeaves = async () => {
-    try {
-      if (loggedInUser.role === "admin") {
-        const response = await axios.get(
-          `${import.meta.env.VITE_BACKEND_URL}/api/v1/leave?page=${page}&limit=6`,
+        if (ignore) return;
+        setStats(response.data.stats || {});
+      } catch (error) {
+        if (ignore) return;
+        toast.error(
+          error?.response?.data?.message || "Failed to fetch leave stats",
         );
-        setLeaves(response.data.leaves);
-        setTotalPages(response.data.pagination.totalPages);
       }
-      return;
-    } catch (error) {
-      toast.error(error?.response?.data?.message);
-    }
-  };
+    };
+
+    fetchStats();
+    return () => {
+      ignore = true;
+    };
+  }, [role, refreshEmployee, reloadKey, token]);
 
   // Function for handling Status Update
-  const handleUpdateStatus = async (taskId, status) => {
+  const handleUpdateStatus = async (leaveId, status) => {
     try {
-      const response = await axios.put(
-        `${import.meta.env.VITE_BACKEND_URL}/api/v1/leave/${taskId}/status`,
+      await axios.put(
+        `${import.meta.env.VITE_BACKEND_URL}/api/v1/leave/${leaveId}/status`,
         {
           status,
         },
@@ -93,24 +130,11 @@ const Leave = () => {
       );
       setRefreshEmployee((prev) => !prev);
     } catch (error) {
-      toast.error(error?.response?.data?.message);
+      toast.error(
+        error?.response?.data?.message || "Failed to update leave status",
+      );
     }
   };
-  // Fetching Data
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setPage(1);
-      fetchLeaves();
-      fetchLoggedInUserLeaves();
-    }, 500);
-
-    return () => clearTimeout(timer);
-  }, []);
-  useEffect(() => {
-    fetchLeaves();
-    fetchStats();
-    fetchLoggedInUserLeaves();
-  }, [refreshEmployee, page, token]);
 
   // Toggle Edit Menu
 
@@ -146,12 +170,14 @@ const Leave = () => {
 
       setOpenMenuId(null);
       setOpenAddLeaveForm(false);
-      setLeaves((prevLeaves) => prevLeaves.filter((leave) => leave._id !== id));
-      fetchLeaves();
-      fetchStats();
+      // Deleting the last item of a page (other than the first) steps back a page.
+      if (leaves.length === 1 && page > 1) {
+        setPage((prev) => prev - 1);
+      }
+      setReloadKey((prev) => prev + 1);
     } catch (error) {
       console.log(error?.response?.data?.message);
-      toast.error(error?.response?.data?.message);
+      toast.error(error?.response?.data?.message || "Failed to delete leave");
     }
   };
 
@@ -190,10 +216,10 @@ const Leave = () => {
             className="flex justify-center items-center cursor-pointer bg-blue-500 text-white px-4 py-2 rounded-lg gap-2 hover:bg-blue-600 w-full md:w-auto"
           >
             <GoPlus className="text-xl" />
-            {loggedInUser.role === "admin" ? "Add Leave" : "Apply Leave"}
+            {isAdmin ? "Add Leave" : "Apply Leave"}
           </button>
         </div>
-        {loggedInUser && loggedInUser.role === "admin" ? (
+        {isAdmin ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 p-4">
             {/* Total Presents */}
             <div className="bg-white border-2 border-gray-200 rounded-xl p-5 shadow-sm hover:shadow-md hover:border-2 transition-all duration-300 hover:border-blue-600">
@@ -261,7 +287,7 @@ const Leave = () => {
           <div className="w-full flex justify-between items-center">
             <h1 className="font-bold">Employee's Leave</h1>
           </div>
-          {loggedInUser && loggedInUser.role === "admin" ? (
+          {isAdmin ? (
             <div className="w-full overflow-x-auto">
               <table className="min-w-250 w-full">
                 <thead>
@@ -308,6 +334,16 @@ const Leave = () => {
                 </thead>
 
                 <tbody>
+                  {leaves.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={10}
+                        className="text-center py-10 text-gray-400 font-semibold"
+                      >
+                        No Leaves Found
+                      </td>
+                    </tr>
+                  )}
                   {leaves.map((leave) => (
                     <tr
                       key={leave._id}
@@ -316,14 +352,14 @@ const Leave = () => {
                       <td className="px-3 md:px-6 py-3 md:py-4">
                         <div className="flex items-center gap-2 md:gap-3">
                           <img
-                            src={leave.employee.profilePhoto}
-                            alt={leave.employee.name}
+                            src={leave.employee?.profilePhoto}
+                            alt={leave.employee?.name || "Deleted employee"}
                             className="w-8 h-8 md:w-12 md:h-12 rounded-full object-cover"
                           />
 
                           <div>
                             <h4 className="font-semibold capitalize text-gray-900 whitespace-nowrap">
-                              {leave.employee.name}
+                              {leave.employee?.name || "Deleted employee"}
                             </h4>
                           </div>
                         </div>
@@ -334,32 +370,19 @@ const Leave = () => {
                       </td>
 
                       <td className="px-3 md:px-6 py-3 md:py-4 whitespace-nowrap">
-                        {leave.employee.department}
+                        {leave.employee?.department || "-"}
                       </td>
 
                       <td className="px-3 md:px-6 py-3 md:py-4">
-                        {leave.leaveDays}
+                        {getLeaveDays(leave)}
                       </td>
 
                       <td className="px-3 md:px-6 py-3 md:py-4 whitespace-nowrap">
-                        {new Date(leave.startDate).toLocaleDateString("en-GB", {
-                          month: "short",
-                          day: "numeric",
-                          year: "numeric",
-                        })}
+                        {formatLeaveDate(leave.startDate)}
                       </td>
 
                       <td className="px-3 md:px-6 py-3 text-center md:py-4 whitespace-nowrap">
-                        {leave.endDate
-                          ? new Date(leave.endDate).toLocaleDateString(
-                              "en-GB",
-                              {
-                                month: "short",
-                                day: "numeric",
-                                year: "numeric",
-                              },
-                            )
-                          : "-"}
+                        {formatLeaveDate(leave.endDate)}
                       </td>
                       <td className="px-3 md:px-6 py-3 md:py-4 text-center whitespace-nowrap">
                         {leave.leaveType === "HalfDay"
@@ -478,14 +501,14 @@ const Leave = () => {
                         <td className="px-3 md:px-6 py-3 md:py-4">
                           <div className="flex items-center gap-2 md:gap-3">
                             <img
-                              src={leave.employee.profilePhoto}
-                              alt={leave.employee.name}
+                              src={leave.employee?.profilePhoto}
+                              alt={leave.employee?.name || "Deleted employee"}
                               className="w-8 h-8 md:w-12 md:h-12 rounded-full object-cover"
                             />
 
                             <div>
                               <h4 className="font-semibold capitalize text-gray-900 whitespace-nowrap">
-                                {leave.employee.name}
+                                {leave.employee?.name || "Deleted employee"}
                               </h4>
                             </div>
                           </div>
@@ -496,35 +519,19 @@ const Leave = () => {
                         </td>
 
                         <td className="px-3 md:px-6 py-3 md:py-4 whitespace-nowrap">
-                          {leave.employee.department}
+                          {leave.employee?.department || "-"}
                         </td>
 
                         <td className="px-3 md:px-6 py-3 md:py-4">
-                          {leave.leaveDays}
+                          {getLeaveDays(leave)}
                         </td>
 
                         <td className="px-3 md:px-6 py-3 md:py-4 whitespace-nowrap">
-                          {new Date(leave.startDate).toLocaleDateString(
-                            "en-GB",
-                            {
-                              month: "short",
-                              day: "numeric",
-                              year: "numeric",
-                            },
-                          )}
+                          {formatLeaveDate(leave.startDate)}
                         </td>
 
                         <td className="px-3 md:px-6 py-3 text-center md:py-4 whitespace-nowrap">
-                          {leave.endDate
-                            ? new Date(leave.endDate).toLocaleDateString(
-                                "en-GB",
-                                {
-                                  month: "short",
-                                  day: "numeric",
-                                  year: "numeric",
-                                },
-                              )
-                            : "-"}
+                          {formatLeaveDate(leave.endDate)}
                         </td>
                         <td className="px-3 md:px-6 py-3 md:py-4 text-center whitespace-nowrap">
                           {leave.leaveType === "HalfDay"
@@ -566,19 +573,19 @@ const Leave = () => {
           )}
           <div className=" w-full flex items-center justify-center md:justify-end gap-4 mt-8 xl:mr-60">
             <button
-              disabled={page === 1}
+              disabled={page <= 1}
               onClick={() => setPage((prev) => prev - 1)}
               className={`px-2 py-1 text-sm cursor-pointer  rounded flex border items-center justify-center  transition-all duration-150  bg-white text-blue-600 border-blue-500 hover:bg-blue-600 hover:text-white disabled:cursor-not-allowed  `}
             >
               <MdArrowBackIos /> Previous
             </button>
 
-            <span className={`text-black" text-xs md:text-[14px]`}>
-              Page {page} of {totalPages}
+            <span className="text-black text-xs md:text-[14px]">
+              Page {totalPages > 0 ? page : 0} of {totalPages}
             </span>
 
             <button
-              disabled={page === totalPages}
+              disabled={page >= totalPages}
               onClick={() => setPage((prev) => prev + 1)}
               className={`px-2 py-1 text-sm cursor-pointer  bg-white text-blue-600 border-blue-500 hover:bg-blue-600 hover:text-white flex  border  items-center justify-center rounded transition-all duration-150  disabled:cursor-not-allowed  `}
             >

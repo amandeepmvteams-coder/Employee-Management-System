@@ -1,7 +1,35 @@
-import React, { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { ModalContext } from "../context/modalContext";
 import { toast } from "sonner";
+
+const initialFormData = {
+  title: "",
+  description: "",
+  assignTo: [],
+  startDate: "",
+  dueDate: "",
+  status: "New",
+  priority: "Medium",
+};
+
+// Build form state from a task being edited (date-only YYYY-MM-DD slices, no TZ shift)
+const taskToFormData = (task) =>
+  task
+    ? {
+        title: task.title || "",
+        description: task.description || "",
+        assignTo:
+          task.assignTo?.map((user) =>
+            typeof user === "object" ? user._id : user,
+          ) || [],
+        startDate: task.startDate ? task.startDate.split("T")[0] : "",
+        dueDate: task.dueDate ? task.dueDate.split("T")[0] : "",
+        status: task.status || "New",
+        priority: task.priority || "Medium",
+      }
+    : initialFormData;
+
 const AddTask = () => {
   const taskAddFormRef = useRef(null);
   const [loading, setLoading] = useState(false);
@@ -15,15 +43,6 @@ const AddTask = () => {
     setError,
   } = useContext(ModalContext);
   const [employees, setEmployees] = useState([]);
-  const initialFormData = {
-    title: "",
-    description: "",
-    assignTo: [],
-    startDate: "",
-    dueDate: "",
-    status: "New",
-    priority: "Medium",
-  };
   const showError = (message) => {
     setError(message);
 
@@ -31,25 +50,13 @@ const AddTask = () => {
       setError("");
     }, 3000);
   };
-  const [formData, setFormData] = useState(initialFormData);
-  useEffect(() => {
-    if (editingTask) {
-      setFormData({
-        title: editingTask.title || "",
-        description: editingTask.description || "",
-        assignTo:
-          editingTask.assignTo?.map((user) =>
-            typeof user === "object" ? user._id : user,
-          ) || [],
-        startDate: editingTask.startDate
-          ? editingTask.startDate.split("T")[0]
-          : "",
-        dueDate: editingTask.dueDate ? editingTask.dueDate.split("T")[0] : "",
-        status: editingTask.status || "New",
-        priority: editingTask.priority || "Medium",
-      });
-    }
-  }, [editingTask]);
+  const [formData, setFormData] = useState(() => taskToFormData(editingTask));
+  // Re-sync the form if the task being edited changes while mounted
+  const [prevEditingTask, setPrevEditingTask] = useState(editingTask);
+  if (editingTask !== prevEditingTask) {
+    setPrevEditingTask(editingTask);
+    if (editingTask) setFormData(taskToFormData(editingTask));
+  }
   const handleAssignChange = (userId) => {
     setFormData((prev) => ({
       ...prev,
@@ -68,30 +75,42 @@ const AddTask = () => {
     // console.log(formData);
   };
 
-  const fetchEmployee = async () => {
-    try {
-      const response = await axios.get(
-        `${import.meta.env.VITE_BACKEND_URL}/api/v1/employee`,
-        {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
-      );
-      setEmployees(response.data.employees);
-    } catch (error) {
-      console.log(error.message);
-      showError(error.response.data.message);
-      toast.error(error?.response?.data?.message);
-    }
-  };
-
   useEffect(() => {
-    fetchEmployee();
-  }, [refreshEmployee]);
+    let ignore = false;
+    axios
+      .get(`${import.meta.env.VITE_BACKEND_URL}/api/v1/employee`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      })
+      .then((response) => {
+        if (!ignore) setEmployees(response.data?.employees || []);
+      })
+      .catch((error) => {
+        if (ignore) return;
+        const message =
+          error?.response?.data?.message || "Failed to load employees";
+        setError(message);
+        setTimeout(() => setError(""), 3000);
+        toast.error(message);
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [refreshEmployee, token, setError]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
+    if (
+      formData.startDate &&
+      formData.dueDate &&
+      formData.dueDate < formData.startDate
+    ) {
+      showError("End date must be on or after the start date");
+      toast.error("End date must be on or after the start date");
+      return;
+    }
     setLoading(true);
     try {
       if (editingTask) {
@@ -130,8 +149,9 @@ const AddTask = () => {
       }
     } catch (error) {
       console.error(error);
-      showError(error.response.data.message);
-      toast.error(error?.response?.data?.message);
+      const message = error?.response?.data?.message || "Failed to save task";
+      showError(message);
+      toast.error(message);
     } finally {
       setLoading(false);
     }
@@ -153,7 +173,7 @@ const AddTask = () => {
     return () => {
       document.removeEventListener("mousedown", clickOutsideFunction);
     };
-  }, [setOpenAddTaskForm]);
+  }, [setOpenAddTaskForm, setEditingTask]);
   return (
     <div
       ref={taskAddFormRef}
@@ -261,6 +281,7 @@ const AddTask = () => {
               type="date"
               name="dueDate"
               value={formData.dueDate}
+              min={formData.startDate || undefined}
               onChange={handleChange}
               className="w-full border rounded-lg text-sm p-3"
               required
@@ -311,7 +332,7 @@ const AddTask = () => {
         <button
           disabled={loading}
           type="submit"
-          className={`w-full cursor-pointer  mt-4 text-white py-3 ${editingTask ? "bg-green-600 hover:bg-green-700" : "bg-blue-600 hover:bg-blue-700"} rounded-lg  transition`}
+          className={`w-full cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed mt-4 text-white py-3 ${editingTask ? "bg-green-600 hover:bg-green-700" : "bg-blue-600 hover:bg-blue-700"} rounded-lg  transition`}
         >
           {loading ? "Saving..." : editingTask ? "Update Task" : "Create Task"}
         </button>
