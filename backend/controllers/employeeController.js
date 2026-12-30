@@ -6,6 +6,13 @@ const Attendance = require("../model/attendanceModel");
 const { getISTDayRange } = require("../utils/date");
 const Tasks = require("../model/taskModel");
 
+// Map Mongoose errors to client-facing status codes.
+const errorStatus = (error) => {
+  if (error?.name === "ValidationError" || error?.name === "CastError") return 400;
+  if (error?.code === 11000) return 409;
+  return 500;
+};
+
 const WEEK_DAYS = [
   "Sunday",
   "Monday",
@@ -115,8 +122,8 @@ exports.addEmployee = async (req, res) => {
       employee,
     });
   } catch (error) {
-    res.status(500).json({
-      message: error.message,
+    res.status(errorStatus(error)).json({
+      message: errorStatus(error) === 500 ? "Server Error" : error.message,
     });
   }
 };
@@ -207,8 +214,8 @@ exports.updateEmployee = async (req, res) => {
       employee,
     });
   } catch (error) {
-    res.status(500).json({
-      message: error.message,
+    res.status(errorStatus(error)).json({
+      message: errorStatus(error) === 500 ? "Server Error" : error.message,
     });
   }
 };
@@ -257,8 +264,8 @@ exports.deleteEmployee = async (req, res) => {
       message: "Employee deleted Succesfully",
     });
   } catch (error) {
-    res.status(500).json({
-      message: error.message,
+    res.status(errorStatus(error)).json({
+      message: errorStatus(error) === 500 ? "Server Error" : error.message,
     });
   }
 };
@@ -317,8 +324,8 @@ exports.fetchEmployeeOnly = async (req, res) => {
           : null,
     });
   } catch (error) {
-    res.status(500).json({
-      message: error.message,
+    res.status(errorStatus(error)).json({
+      message: errorStatus(error) === 500 ? "Server Error" : error.message,
     });
   }
 };
@@ -402,7 +409,7 @@ exports.fetchDashboard = async (req, res) => {
   } catch (error) {
     res.status(500).json({
       success: false,
-      message: error.message,
+      message: "Server Error",
     });
   }
 };
@@ -429,8 +436,8 @@ exports.employeeDetails = async (req, res) => {
     }
     res.status(200).json(employee);
   } catch (error) {
-    res.status(500).json({
-      message: error.message,
+    res.status(errorStatus(error)).json({
+      message: errorStatus(error) === 500 ? "Server Error" : error.message,
     });
   }
 };
@@ -471,8 +478,8 @@ exports.fetchEmpoyeeCountByDepartment = async (req, res) => {
       departmentStats,
     });
   } catch (error) {
-    res.status(500).json({
-      message: error.message,
+    res.status(errorStatus(error)).json({
+      message: errorStatus(error) === 500 ? "Server Error" : error.message,
     });
   }
 };
@@ -490,8 +497,8 @@ exports.employeeCount = async (req, res) => {
       employeeCount
     )
   } catch (error) {
-    res.status(500).json({
-      message: error.message,
+    res.status(errorStatus(error)).json({
+      message: errorStatus(error) === 500 ? "Server Error" : error.message,
     });
   }
 }

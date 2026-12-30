@@ -389,6 +389,10 @@ exports.getAttendanceStatistics = async (req, res) => {
     }
 
     const matchStage = { role: "employee" };
+    if (!employeeId) {
+      // Match the other reports: list only active employees.
+      matchStage.status = { $ne: "Inactive" };
+    }
     if (employeeId) {
       if (!mongoose.isValidObjectId(employeeId)) {
         throw new HttpError(400, "Invalid employee id");

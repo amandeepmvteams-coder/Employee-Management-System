@@ -32,6 +32,7 @@ app.set("trust proxy", Number.isNaN(trustProxy) ? 0 : trustProxy);
 const DEFAULT_CORS_ORIGINS = [
   "http://localhost:5173",
   "https://employee-hub-frontend-lime.vercel.app",
+  "http://employee-hub.duckdns.org",
 ];
 const corsOrigins = process.env.CORS_ORIGINS
   ? process.env.CORS_ORIGINS.split(",")
